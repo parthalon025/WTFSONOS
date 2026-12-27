@@ -131,9 +131,13 @@ test('an update that loses the startup entry or an assistant fails, and a new ve
 
 test('records Windows keeps about every program are ignored, and firewall rules only when silent', () => {
   const usage = 'search | HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FeatureUsage\\AppSwitched | x';
+  const senders = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications\\Backup';
+  const security = `${senders}\\Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI`;
   const before = snapshot({ registry: {}, firewall: {} });
-  const after = snapshot({ registry: { [usage]: '1' }, firewall: { rule: 'present' } });
+  const after = snapshot({ registry: { [usage]: '1', [security]: 'key' }, firewall: { rule: 'present' } });
   assert.deepEqual(compare(before, after).map((d) => d.section), ['firewall']);
+  const ours = snapshot({ registry: { [`${senders}\\io.github.parthalon025.wtfsonos`]: 'key' }, firewall: {} });
+  assert.equal(compare(before, ours).length, 1);
   assert.deepEqual(compare(before, after, { silent: true }), []);
 });
 

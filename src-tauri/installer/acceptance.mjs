@@ -38,6 +38,8 @@ export const IGNORED = [
   { section: 'registry', pattern: /\\Explorer\\(FeatureUsage|UserAssist|RecentDocs|ComDlg32)\\/i },
   { section: 'registry', pattern: /\\AppCompatFlags\\Compatibility Assistant\\Store/i },
   { section: 'registry', pattern: /\\Search\\RecentApps\\/i },
+  // Windows Security, which signs itself up for notifications some minutes after Windows starts.
+  { section: 'registry', pattern: /\\PushNotifications\\Backup\\Microsoft\.SecHealthUI_\w+!SecHealthUI$/i },
   // The downloaded installer itself, which stays where the user saved it.
   { section: 'registry', pattern: /\\MuiCache \| .*-setup\.exe\./i },
 ];

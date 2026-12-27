@@ -61,6 +61,10 @@ jobs:
 
   install:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        internet: [online, offline]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -75,4 +79,15 @@ jobs:
         with:
           path: installers
           merge-multiple: true
-      - run: node src-tauri/installer/acceptance.mjs cases installers/new-setup.exe installers/old-setup.exe
+      - shell: pwsh
+        run: |
+          # Without names nothing new can be reached. The runner bridges the few minutes.
+          if ('${{ matrix.internet }}' -eq 'offline') {
+            $adapters = Get-NetAdapter | Where-Object Status -eq Up
+            $adapters | Set-DnsClientServerAddress -ServerAddresses 127.0.0.1
+            Clear-DnsClientCache
+          }
+          node src-tauri/installer/acceptance.mjs cases installers/new-setup.exe installers/old-setup.exe
+          $failed = $LASTEXITCODE
+          if ($adapters) { $adapters | Set-DnsClientServerAddress -ResetServerAddresses }
+          exit $failed
