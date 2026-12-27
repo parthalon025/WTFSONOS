@@ -18,7 +18,7 @@ pub struct Source {
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum Failure {
-    #[error("GitHub did not answer. The app asks again later.")]
+    #[error("WTFSONOS could not find out about new versions. It asks again later.")]
     NoAnswer,
     #[error("{0}")]
     Refused(String),
@@ -53,7 +53,7 @@ impl Source {
                 .await
         };
         let found: Result<Option<Update>, Error> = find.await;
-        let Some(mut update) = found.map_err(|_| Failure::NoAnswer)? else { return Ok(None) };
+        let Some(mut update) = found.map_err(no_answer)? else { return Ok(None) };
         update.timeout = Some(DOWNLOAD);
         let expected = format!("{}/releases/download/v{}/", self.repository, update.version);
         if !update.download_url.as_str().starts_with(&expected) {
@@ -64,6 +64,14 @@ impl Source {
         }
         Ok(Some(Release(update)))
     }
+}
+
+/// Being offline is no news. A release that cannot be read is a mistake of ours, so it goes to the log.
+fn no_answer(error: Error) -> Failure {
+    if !matches!(error, Error::Reqwest(_) | Error::ReleaseNotFound) {
+        tracing::warn!("the newest release cannot be read: {error}");
+    }
+    Failure::NoAnswer
 }
 
 /// Empty until the owner of the repository has made a key.

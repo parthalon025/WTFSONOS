@@ -280,6 +280,7 @@ async fn without_a_release_the_app_says_that_it_could_not_find_out() {
     let test = updating(vec![], FakeHost::default(), |_| {}).await;
     let status = test.told.next(|status| status["problem"] != Value::Null);
     assert_eq!(status["state"]["kind"], "unknown");
+    assert!(status["problem"].as_str().unwrap().contains("could not find out"), "{status}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
