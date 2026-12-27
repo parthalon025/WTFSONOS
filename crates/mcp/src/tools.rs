@@ -597,7 +597,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a playlist, add to it, reorder or rename it, save a favorite or a radio station, or have the music library read again.",
+        description = "Create a playlist, add to it, reorder or rename it, save it as a favorite, save a radio station, or have the music library read again.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -637,13 +637,13 @@ impl Server {
                 done("Renamed the playlist.")
             }
             A::AddFavorite => {
-                match (args.item_id, args.target) {
-                    (Some(item), None) => c.add_favorite(ItemId(item)).await?,
-                    (None, Some(target)) => {
-                        c.add_playing_to_favorites(self.room(&target).await?).await?;
-                    }
-                    _ => return Err(invalid("Give item_id or target, one of them.").into()),
+                let item = ItemId(needed(args.item_id, "Give item_id, the id of a playlist.")?);
+                // Real speakers have confirmed no other kind yet. See ARCHITECTURE.md.
+                if !c.list_playlists().await?.iter().any(|playlist| playlist.id == item) {
+                    let message = "Only a Sonos playlist can be saved as a favorite for now.";
+                    return Err(invalid(message).into());
                 }
+                c.add_favorite(item).await?;
                 done("Saved to favorites.")
             }
             A::AddStation => {

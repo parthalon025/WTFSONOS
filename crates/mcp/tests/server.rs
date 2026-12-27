@@ -419,16 +419,14 @@ async fn music_is_browsed_played_and_queued() {
 
     let kept = |source: Value| json!({"action": "add_favorite", "item_id": source});
     s.ok("manage_playlists", kept(json!(playlist))).await;
-    let playing = json!({"action": "add_favorite", "target": WORKSHOP});
-    s.fails("manage_playlists", playing.clone()).await;
-    s.ok("play_item", json!({"target": WORKSHOP, "item_id": album, "mode": "replace"})).await;
-    s.ok("manage_playlists", playing).await;
-    let both = json!({"action": "add_favorite", "item_id": album, "target": WORKSHOP});
-    s.fails("manage_playlists", both).await;
+    // Not confirmed on real speakers yet.
+    let error = s.fails("manage_playlists", kept(json!(album))).await;
+    assert!(error.contains("Only a Sonos playlist"), "{error}");
+    s.fails("manage_playlists", json!({"action": "add_favorite"})).await;
     let favorites = s.ok("browse_music", json!({"source": "favorites"})).await;
     let titles: Vec<_> =
         favorites["items"].as_array().unwrap().iter().map(|i| &i["title"]).collect();
-    assert_eq!(titles, ["Placeholder Radio", "Morning", "Track 1"]);
+    assert_eq!(titles, ["Placeholder Radio", "Morning"]);
 }
 
 #[tokio::test]

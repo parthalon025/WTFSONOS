@@ -152,8 +152,9 @@ impl Clients {
     }
 
     /// Removes what WTFSONOS added to every client, for uninstall: its own server, and Sonos 27mcp
-    /// where this app wrote it. A file that fails does not stop the rest. When all is undone, the
-    /// copies of the files go too.
+    /// where this app wrote it. A file that fails does not stop the rest. The copies of the files go
+    /// in any case: a file is replaced whole or not at all, so nobody needs them, and they can hold
+    /// keys. Our marks stay until all is undone, for another try.
     pub fn disconnect_all(&self) -> Result<()> {
         let mut outcome = Ok(());
         for client in ALL {
@@ -172,11 +173,32 @@ impl Clients {
                 outcome = outcome.and(self.delete_if_ours(&target.path));
             }
         }
-        outcome?;
-        match fs::remove_dir_all(self.backups()) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(&self.backups(), &e)),
+        let copies = self.delete_copies(outcome.is_ok());
+        outcome.and(copies.map_err(|e| failed(&self.backups(), &e)))
+    }
+
+    /// Deletes the copies of the settings files, and with `marks` everything else in their folder.
+    fn delete_copies(&self, marks: bool) -> io::Result<()> {
+        let folder = self.backups();
+        let there = |result: io::Result<()>| match result {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
+        };
+        if marks {
+            return there(fs::remove_dir_all(folder));
         }
+        let files = match fs::read_dir(folder) {
+            Ok(files) => files,
+            Err(e) => return there(Err(e)),
+        };
+        let mut outcome = Ok(());
+        for file in files {
+            let file = file?.path();
+            if file.extension().is_some_and(|extension| extension == "bak") {
+                outcome = outcome.and(there(fs::remove_file(file)));
+            }
+        }
+        outcome
     }
 
     fn state(&self, client: McpClientId) -> McpClient {

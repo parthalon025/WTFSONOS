@@ -383,11 +383,28 @@ fn uninstalling_deletes_the_copies_of_the_settings_files() {
     pc.clients.disconnect_all().unwrap();
     assert!(!pc.path("roaming").join(APP_ID).join("backups").exists());
 
-    // While something is still connected, the copies are the way back.
-    pc.connect(CURSOR);
+    // Also when one file could not be read. What this app wrote is still known, for another try.
+    let sonos = pc.clients.preview(CURSOR, SONOS, true).unwrap();
+    pc.clients.apply(CURSOR, SONOS, true, &sonos.fingerprint).unwrap();
+    pc.write("roaming/Code/User/mcp.json", r#"{"servers":{"b":{"env":{"KEY":"hush"}}}}"#);
+    pc.connect(VS_CODE);
     pc.write("home/.claude.json", "{\"wtfsonos.exe\"");
+    let folder = pc.path("roaming").join(APP_ID).join("backups");
+    let copies = || {
+        let files = std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap().path());
+        files.filter(|file| file.extension().is_some_and(|e| e == "bak")).count()
+    };
+    assert!(copies() >= 2);
     assert!(pc.clients.disconnect_all().is_err());
-    assert!(!pc.backups().is_empty());
+    assert_eq!(copies(), 0);
+    assert_eq!(
+        pc.json("home/.cursor/mcp.json"),
+        json!({"mcpServers": {"a": {"env": {"KEY": "hush"}}}})
+    );
+
+    pc.write("home/.claude.json", "{}");
+    pc.clients.disconnect_all().unwrap();
+    assert!(!folder.exists());
 }
 
 #[test]
