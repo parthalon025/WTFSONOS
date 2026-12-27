@@ -46,6 +46,7 @@ pub(crate) fn control(household: &mut Household, request: &Request) -> Answer {
         "AVTransport" if queue::ACTIONS.contains(&request.action.as_str()) => {
             queue::control(household, request)
         }
+        "AVTransport" if request.action == "SnoozeAlarm" => alarms::control(household, request),
         "AVTransport" => transport::control(household, request),
         "ContentDirectory" | "MusicServices" => content::control(household, request),
         "GroupRenderingControl" | "RenderingControl" => rendering::control(household, request),

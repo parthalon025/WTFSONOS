@@ -1,0 +1,301 @@
+//! What the speakers' lists hold, and what an item id points at.
+//!
+//! An id only ever names something that is already in a list on a speaker, or in the history. It
+//! never carries an address, so a made-up id cannot make a speaker play a chosen URL.
+
+use super::{alarms, history};
+use crate::{
+    controller::SonosController,
+    didl::{self, DidlObject},
+    error::{Error, Result},
+    household::To,
+    soap::Service,
+    types::{Item, ItemId, ItemKind, RoomId},
+};
+
+/// The most a speaker returns in one answer.
+const MAX_PAGE: u32 = 1000;
+
+/// Something a speaker can be told to play.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Playable {
+    pub uri: String,
+    pub metadata: String,
+    pub title: String,
+    pub kind: ItemKind,
+}
+
+impl Playable {
+    /// Streams and inputs are played directly: a queue cannot hold them.
+    pub fn is_stream(&self) -> bool {
+        const STREAMS: [&str; 9] = [
+            "x-rincon-mp3radio:",
+            "x-sonosapi-stream:",
+            "x-sonosapi-radio:",
+            "x-sonosapi-hls:",
+            "aac:",
+            "hls-radio:",
+            "x-rincon-stream:",
+            "x-sonos-htastream:",
+            "x-sonos-vli:",
+        ];
+        self.kind == ItemKind::Station || STREAMS.iter().any(|scheme| self.uri.starts_with(scheme))
+    }
+}
+
+pub(super) struct Page {
+    pub objects: Vec<DidlObject>,
+    pub total: u32,
+    pub update_id: u32,
+}
+
+/// Up to `count` children of `id`, from the 0-based `start`.
+pub(super) async fn browse(
+    c: &SonosController,
+    to: To<'_>,
+    id: &str,
+    start: u32,
+    count: u32,
+) -> Result<Page> {
+    let (start, count) = (start.to_string(), count.clamp(1, MAX_PAGE).to_string());
+    request(c, to, id, "BrowseDirectChildren", &start, &count).await
+}
+
+/// Every child of a household list.
+pub(super) async fn browse_all(c: &SonosController, id: &str) -> Result<Vec<DidlObject>> {
+    let mut all = Vec::new();
+    loop {
+        let start = u32::try_from(all.len()).unwrap_or(u32::MAX);
+        let page = browse(c, To::Any, id, start, MAX_PAGE).await?;
+        let got = page.objects.len();
+        all.extend(page.objects);
+        if got == 0 || all.len() >= usize::try_from(page.total).unwrap_or(usize::MAX) {
+            return Ok(all);
+        }
+    }
+}
+
+/// The object with this id among the children of a household list.
+pub(super) async fn find(c: &SonosController, list: &str, id: &str) -> Result<DidlObject> {
+    browse_all(c, list).await?.into_iter().find(|o| o.id == id).ok_or(Error::ItemNotFound)
+}
+
+async fn request(
+    c: &SonosController,
+    to: To<'_>,
+    id: &str,
+    flag: &str,
+    start: &str,
+    count: &str,
+) -> Result<Page> {
+    let args = [
+        ("ObjectID", id),
+        ("BrowseFlag", flag),
+        ("Filter", "*"),
+        ("StartingIndex", start),
+        ("RequestedCount", count),
+        ("SortCriteria", ""),
+    ];
+    let answer = c.household.call(to, Service::ContentDirectory, "Browse", &args).await?;
+    Ok(Page {
+        objects: didl::parse(answer.text("Result")?)?,
+        total: answer.number("TotalMatches")?,
+        update_id: answer.number("UpdateID")?,
+    })
+}
+
+pub(super) fn kind_of(class: &str) -> ItemKind {
+    let has = |part: &str| class.contains(part);
+    match class {
+        _ if has("audioBroadcast") => ItemKind::Station,
+        _ if has("podcast") => ItemKind::Show,
+        _ if has("container.album") => ItemKind::Album,
+        _ if has("person.composer") => ItemKind::Composer,
+        _ if has("person") => ItemKind::Artist,
+        _ if has("genre") => ItemKind::Genre,
+        _ if has("playlistContainer") => ItemKind::Playlist,
+        _ if class.starts_with("object.container") => ItemKind::Folder,
+        _ if has("item.audioItem") => ItemKind::Track,
+        _ => ItemKind::Other,
+    }
+}
+
+/// An object as a list row. The caller decides `playable` and `container` where they differ.
+pub(super) fn item(object: &DidlObject, id: String) -> Item {
+    Item {
+        id: ItemId(id),
+        kind: kind_of(&object.class),
+        title: object.title.clone(),
+        subtitle: object.creator.clone(),
+        album: object.album.clone(),
+        art: didl::art_id(object.art_uri.as_deref()),
+        duration_seconds: object.resource.as_ref().and_then(|r| r.duration_seconds),
+        playable: !uri_of(object).is_empty(),
+        container: false,
+    }
+}
+
+/// The id of a row in a list whose entries have no lasting id of their own: the queue (`q`, by
+/// room) and saved playlists (`p`, by playlist). The fingerprint notices when the list changed.
+pub(super) fn position_id(prefix: &str, list: &str, index: u32, object: &DidlObject) -> String {
+    format!("{prefix}:{list}:{index}:{}", fingerprint(uri_of(object)))
+}
+
+fn uri_of(object: &DidlObject) -> &str {
+    object.resource.as_ref().map_or("", |r| r.uri.as_str())
+}
+
+/// FNV-1a. It only has to be stable between processes, not secret.
+pub(super) fn fingerprint(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// A favorite keeps what to send apart from how it is listed.
+pub(super) fn favorite(object: &DidlObject) -> (ItemKind, Option<Playable>) {
+    let metadata = object.resource_metadata.clone().unwrap_or_default();
+    let inner = didl::parse(&metadata).ok().and_then(|objects| objects.into_iter().next());
+    let kind = inner.map_or(ItemKind::Other, |inner| kind_of(&inner.class));
+    let uri = uri_of(object).to_owned();
+    let title = object.title.clone();
+    let playable = (!uri.is_empty()).then_some(Playable { uri, metadata, title, kind });
+    (kind, playable)
+}
+
+/// Makes what a speaker reports about its source fit to send back later: queue entries arrive
+/// without the account that plays them. Also returns the description, empty if there is none.
+pub(super) fn reported(uri: String, metadata: String) -> (Playable, DidlObject) {
+    let parsed = didl::parse(&metadata).ok().and_then(|objects| objects.into_iter().next());
+    let Some(mut object) = parsed else {
+        let what = Playable { uri, metadata, title: String::new(), kind: ItemKind::Other };
+        return (what, DidlObject::default());
+    };
+    object.account.get_or_insert_with(|| account(&uri));
+    let what = Playable {
+        metadata: didl::write(&object),
+        title: object.title.clone(),
+        kind: kind_of(&object.class),
+        uri,
+    };
+    (what, object)
+}
+
+fn account(uri: &str) -> String {
+    didl::account_for(uri).unwrap_or_else(|| didl::NO_ACCOUNT.to_owned())
+}
+
+/// What to send for an ordinary object. `speaker` is needed only for a folder without an address.
+fn playable(object: &DidlObject, speaker: Option<&str>) -> Result<Playable> {
+    let uri = match (uri_of(object), speaker) {
+        ("", Some(speaker)) if object.container => {
+            format!("x-rincon-playlist:{speaker}#{}", object.id)
+        }
+        ("", _) => return Err(Error::ItemNotFound),
+        (uri, _) => uri.to_owned(),
+    };
+    let mut described = object.clone();
+    described.account.get_or_insert_with(|| account(&uri));
+    Ok(Playable {
+        metadata: didl::write(&described),
+        title: object.title.clone(),
+        kind: kind_of(&object.class),
+        uri,
+    })
+}
+
+/// Turns any `Item.id` back into something to play. `room` is where it is going to play.
+pub(super) async fn resolve(
+    c: &SonosController,
+    id: &ItemId,
+    room: Option<&RoomId>,
+) -> Result<Playable> {
+    let topology = c.household.topology().await?;
+    let speaker = match room {
+        Some(room) => Some(topology.group_of(room)?.coordinator().id.clone()),
+        None => topology.rooms().next().map(|r| r.id.clone()),
+    };
+    let speaker = speaker.as_ref().map(RoomId::as_str);
+    let id = id.as_str();
+
+    if let Some(rest) = id.strip_prefix("q:") {
+        let (room, index, print) = split_position(rest)?;
+        let room = RoomId::from(room);
+        let object = listed(c, To::Coordinator(&room), "Q:0", index, print).await?;
+        playable(&object, speaker)
+    } else if let Some(rest) = id.strip_prefix("p:") {
+        let (playlist, index, print) = split_position(rest)?;
+        if !is_playlist(playlist) {
+            return Err(Error::ItemNotFound);
+        }
+        playable(&listed(c, To::Any, playlist, index, print).await?, speaker)
+    } else if id.starts_with("h:") {
+        history::played_source(c, id)
+    } else if let Some(alarm) = id.strip_prefix("a:") {
+        alarms::sound_of(c, alarm).await
+    } else if id.starts_with("FV:2/") {
+        favorite(&find(c, "FV:2", id).await?)
+            .1
+            .ok_or_else(|| Error::InvalidInput("This favorite cannot be played from here.".into()))
+    } else if is_playlist(id) {
+        playable(&find(c, "SQ:", id).await?, speaker)
+    } else if id.starts_with("R:0/0/") {
+        playable(&find(c, "R:0/0", id).await?, speaker)
+    } else if is_library(id) {
+        if is_category(id) {
+            return Err(Error::InvalidInput("Open it and choose something to play.".into()));
+        }
+        let page = request(c, To::Any, id, "BrowseMetadata", "0", "1").await?;
+        playable(page.objects.first().ok_or(Error::ItemNotFound)?, speaker)
+    } else {
+        Err(Error::ItemNotFound)
+    }
+}
+
+/// A saved playlist: `SQ:` and a number.
+pub(super) fn is_playlist(id: &str) -> bool {
+    id.strip_prefix("SQ:").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Something in the music library (`A:`) or a shared folder (`S:`).
+pub(super) fn is_library(id: &str) -> bool {
+    id.starts_with("A:") || id.starts_with("S:")
+}
+
+/// A whole category such as `A:ALBUM`, which is for opening, not playing.
+pub(super) fn is_category(id: &str) -> bool {
+    id.strip_prefix("A:").is_some_and(|rest| !rest.contains(['/', ':']))
+}
+
+/// `<list>:<index>:<fingerprint>`. The list itself may contain colons.
+fn split_position(text: &str) -> Result<(&str, u32, &str)> {
+    let mut parts = text.rsplitn(3, ':');
+    let (print, index, list) = (parts.next(), parts.next(), parts.next());
+    match (list, index.and_then(|i| i.parse().ok()), print) {
+        (Some(list), Some(index), Some(print)) => Ok((list, index, print)),
+        _ => Err(Error::ItemNotFound),
+    }
+}
+
+async fn listed(
+    c: &SonosController,
+    to: To<'_>,
+    list: &str,
+    index: u32,
+    print: &str,
+) -> Result<DidlObject> {
+    let page = browse(c, to, list, index, 1).await?;
+    let found = page.objects.into_iter().next();
+    found.filter(|o| fingerprint(uri_of(o)) == print).ok_or(Error::ItemNotFound)
+}
+
+/// A name the user typed.
+pub(super) fn name(text: &str) -> Result<&str> {
+    let text = text.trim();
+    match text.chars().count() {
+        0 => Err(Error::InvalidInput("Give it a name.".into())),
+        1..=128 => Ok(text),
+        _ => Err(Error::InvalidInput("Choose a name of up to 128 characters.".into())),
+    }
+}

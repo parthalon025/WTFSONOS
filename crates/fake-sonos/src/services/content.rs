@@ -121,8 +121,26 @@ fn browse(h: &Household, r: &Request) -> Answer {
 /// `A:TRACKS:words` searches one category.
 fn search(id: &str) -> Option<(&str, String)> {
     let end = id.strip_prefix("A:")?.find(':')? + 2;
-    let words = id[end + 1..].replace("%20", " ").to_lowercase();
+    let words = decode(&id[end + 1..]).to_lowercase();
     Some((&id[..end], words))
+}
+
+/// Undoes `%XX` escapes.
+fn decode(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, mut after)) = rest.split_first() {
+        let hex = after.get(..2).and_then(|h| std::str::from_utf8(h).ok());
+        match hex.and_then(|h| u8::from_str_radix(h, 16).ok()).filter(|_| first == b'%') {
+            Some(byte) => {
+                bytes.push(byte);
+                after = &after[2..];
+            }
+            None => bytes.push(first),
+        }
+        rest = after;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn children(h: &Household, player: &str, id: &str) -> Vec<Entry> {

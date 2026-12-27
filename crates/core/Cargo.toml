@@ -10,7 +10,8 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-reqwest.workspace = true
+# TLS for the clip service of speakers, which only listens on HTTPS.
+reqwest = { workspace = true, features = ["native-tls-no-alpn"] }
 roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true

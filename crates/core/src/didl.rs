@@ -3,10 +3,41 @@
 use crate::{
     error::{Error, Result},
     soap::escape,
+    types::ArtId,
 };
 
 /// The value of the `desc` element for items that need no music service account.
 pub const NO_ACCOUNT: &str = "RINCON_AssociatedZPUDN";
+
+/// The class of an entry in the household's favorites.
+pub const FAVORITE_CLASS: &str = "object.itemobject.item.sonos-favorite";
+
+/// The service type of TuneIn, whose account element has no token.
+const TUNEIN: u32 = 65031;
+
+/// The `desc` value for an item of the music service with this type.
+pub fn service_account(service_type: u32) -> String {
+    if service_type == TUNEIN {
+        format!("SA_RINCON{service_type}_")
+    } else {
+        format!("SA_RINCON{service_type}_X_#Svc{service_type}-0-Token")
+    }
+}
+
+/// The account a music service address needs, read from its `sid`. Queue entries often arrive
+/// without one. None for addresses that belong to no service.
+pub fn account_for(uri: &str) -> Option<String> {
+    let query = uri.split_once('?')?.1;
+    let sid = query.split('&').find_map(|pair| pair.strip_prefix("sid="))?;
+    let sid: u32 = sid.parse().ok()?;
+    Some(service_account(sid.checked_mul(256)?.checked_add(7)?))
+}
+
+/// The id of the art an `albumArtURI` names, for `load_art`. It is the address as the speaker sent
+/// it: a path on any speaker, or a full address.
+pub fn art_id(art_uri: Option<&str>) -> Option<ArtId> {
+    art_uri.map(str::trim).filter(|uri| !uri.is_empty()).map(ArtId::from)
+}
 
 /// One `item` or `container`, as the speaker sent it. All text is unescaped and untrusted.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -96,6 +127,12 @@ pub fn write(object: &DidlObject) -> String {
             escape(account)
         )
     });
+    // Speakers only list a favorite that says how it is to be opened.
+    let favorite = if object.class == FAVORITE_CLASS {
+        "<r:type>instantPlay</r:type><r:ordinal>0</r:ordinal>"
+    } else {
+        ""
+    };
     [
         concat!(
             r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" "#,
@@ -117,6 +154,7 @@ pub fn write(object: &DidlObject) -> String {
         resource,
         element("r:description", &object.description),
         element("r:resMD", &object.resource_metadata),
+        favorite.to_owned(),
         account,
         format!("</{tag}></DIDL-Lite>"),
     ]
@@ -175,6 +213,22 @@ mod tests {
         assert_eq!(parse("").unwrap(), []);
         assert_eq!(parse("NOT_IMPLEMENTED").unwrap(), []);
         assert!(parse("<DIDL-Lite").is_err());
+    }
+
+    #[test]
+    fn a_service_address_names_its_account() {
+        let spotify = account_for("x-sonos-spotify:track?sid=9&flags=8224&sn=1");
+        assert_eq!(spotify.as_deref(), Some("SA_RINCON2311_X_#Svc2311-0-Token"));
+        let tunein = account_for("x-sonosapi-stream:s1?sid=254");
+        assert_eq!(tunein.as_deref(), Some("SA_RINCON65031_"));
+        assert_eq!(account_for("x-file-cifs://nas/a.flac"), None);
+        assert_eq!(account_for("x-sonos-spotify:track?sid=4294967295"), None);
+    }
+
+    #[test]
+    fn empty_art_is_no_art() {
+        assert_eq!(art_id(Some(" ")), None);
+        assert_eq!(art_id(Some("/getaa?s=1")), Some(ArtId::from("/getaa?s=1")));
     }
 
     #[test]

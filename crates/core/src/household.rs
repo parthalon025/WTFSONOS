@@ -74,6 +74,15 @@ impl Household {
         }
     }
 
+    /// The loudest level the caller may set: the assistant's cap, or none for a person. Only for
+    /// what does not go through `call`, which applies it itself.
+    pub(crate) fn volume_cap(&self) -> Result<Option<u8>> {
+        match self.caller {
+            Caller::Person => Ok(None),
+            Caller::Assistant => Ok(Some(self.store.read::<Settings>()?.assistant.volume_cap)),
+        }
+    }
+
     /// Reads the topology now.
     pub async fn refresh(&self) -> Result<Arc<Topology>> {
         self.refresh_since(self.known()).await
