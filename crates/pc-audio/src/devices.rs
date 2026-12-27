@@ -50,6 +50,7 @@ pub(crate) trait Capture {
 }
 
 /// What tells whether an output can be given up for a room.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Traits {
     pub active: bool,
@@ -59,6 +60,7 @@ pub(crate) struct Traits {
     pub digital: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 impl Traits {
     /// Sorts the best spare output first.
     pub fn rank(self) -> impl Ord {

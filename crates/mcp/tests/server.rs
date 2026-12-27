@@ -26,7 +26,8 @@ use wtfsonos_fake::{FakeHousehold, rooms::*};
 fn server(fake: &FakeHousehold, store: &Store) -> Command {
     let tests = std::env::current_exe().unwrap();
     let target: PathBuf = tests.parent().and_then(|deps| deps.parent()).unwrap().into();
-    let program = target.join("examples").join("fake_household_server.exe");
+    let program = format!("fake_household_server{}", std::env::consts::EXE_SUFFIX);
+    let program = target.join("examples").join(program);
     assert!(program.is_file(), "run `cargo test -p wtfsonos-mcp`, which builds the server");
     let mut command = Command::new(program);
     command
