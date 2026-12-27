@@ -15,6 +15,7 @@ mod poller;
 mod speaker_commands;
 mod state;
 mod tray;
+pub mod updates;
 mod window;
 
 use std::process::ExitCode;
@@ -33,6 +34,8 @@ pub enum Mode {
     Mcp,
     /// `wtfsonos --uninstall-cleanup`: undo every change to Windows. The uninstaller runs it.
     Cleanup,
+    /// `wtfsonos --finish-update`: install a new version while the app is closed. The app starts it.
+    FinishUpdate,
 }
 
 impl Mode {
@@ -40,6 +43,7 @@ impl Mode {
         match args.next().as_deref() {
             Some("mcp") => Self::Mcp,
             Some("--uninstall-cleanup") => Self::Cleanup,
+            Some(updates::trial::ARGUMENT) => Self::FinishUpdate,
             argument => Self::App { minimized: argument == Some(MINIMIZED) },
         }
     }
@@ -51,6 +55,7 @@ pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
         Mode::App { minimized } => app::run(minimized),
         Mode::Mcp => mcp::run(),
         Mode::Cleanup => return cleanup::run(),
+        Mode::FinishUpdate => return updates::trial::finish(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -79,6 +84,7 @@ mod tests {
         assert_eq!(mode(&["--unknown"]), Mode::App { minimized: false });
         assert_eq!(mode(&["mcp"]), Mode::Mcp);
         assert_eq!(mode(&["--uninstall-cleanup"]), Mode::Cleanup);
+        assert_eq!(mode(&["--finish-update"]), Mode::FinishUpdate);
         assert_eq!(mode(&["--minimized", "mcp"]), Mode::App { minimized: true });
     }
 }

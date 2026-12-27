@@ -31,6 +31,8 @@ tauri-build = "2.8.1"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-single-instance = "2.5.5"
+# It brings no TLS of its own: it shares reqwest with the core, which uses the one of Windows.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["system-proxy"] }
 tempfile = "3.27.0"
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

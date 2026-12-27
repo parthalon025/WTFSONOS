@@ -42,6 +42,7 @@ pub async fn change_setting<R: Runtime>(
     poller::emit(app, events::SETTINGS_CHANGED, &settings);
     // The tray may be about another room now.
     state.poller.wake();
+    state.updates.wake();
     Ok(settings)
 }
 

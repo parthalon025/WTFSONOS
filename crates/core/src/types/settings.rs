@@ -25,6 +25,8 @@ contract! {
         pub assistant: AssistantSettings,
         /// The three steps of the first start were finished or skipped.
         pub welcomed: bool,
+        /// Look for new versions and install them. Off means no update traffic at all.
+        pub automatic_updates: bool,
     }
 
     #[derive(Copy, Eq, Default)]
@@ -77,6 +79,7 @@ contract! {
         Hotkeys(Vec<Hotkey>),
         Assistant(AssistantSettings),
         Welcomed(bool),
+        AutomaticUpdates(bool),
     }
 }
 
@@ -104,6 +107,7 @@ impl Default for Settings {
             pc_audio_route: None,
             assistant: AssistantSettings::default(),
             welcomed: false,
+            automatic_updates: true,
         }
     }
 }
@@ -122,6 +126,7 @@ impl Settings {
             SettingChange::MediaKeys(v) => self.media_keys = v,
             SettingChange::Hotkeys(v) => self.hotkeys = v,
             SettingChange::Welcomed(v) => self.welcomed = v,
+            SettingChange::AutomaticUpdates(v) => self.automatic_updates = v,
             SettingChange::Assistant(v) => {
                 self.assistant = AssistantSettings { volume_cap: v.volume_cap.min(100), ..v };
             }

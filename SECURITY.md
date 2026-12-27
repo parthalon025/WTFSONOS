@@ -12,9 +12,10 @@ Only the newest version gets fixes.
 |---|---|
 | Your speakers, on the local network: port 1400, and port 1443 for the announcement chime | While it runs |
 | A search for speakers: multicast to 239.255.255.250, port 1900 | When it starts or loses the speakers |
-| Help, project and connector pages, in your browser | When you click them |
+| Help, project, download and connector pages, in your browser | When you click them |
+| `github.com`, and the GitHub server it sends downloads on to, over HTTPS | A minute after the start and then once a day, only while **Settings, Updates** is on. After a check without an answer, again after an hour |
 
-It has no account, telemetry or update check. The installer downloads Microsoft's WebView2 runtime when it is missing.
+It has no account and no telemetry. For an update it fetches `latest.json` of the newest published release and, when that is newer, the installer. Like every web server, GitHub sees your internet address. The request names the updater library, and nothing about you, your PC or your speakers. The installer downloads Microsoft's WebView2 runtime when it is missing.
 
 Speakers fetch radio, streaming services and the web addresses you save by themselves. An assistant that you connect to Sonos 27mcp talks to Sonos itself: WTFSONOS is not involved.
 
@@ -30,4 +31,12 @@ Speakers fetch radio, streaming services and the web addresses you save by thems
 - **Programs of your Windows user.** They can read the data folder and change its settings, the volume cap included.
 - **Assistants, within limits.** The core caps the volume and refuses bonding, whatever a tool asks for. Web addresses and room setup are off until you allow them. Saved copies of an assistant's settings file can hold keys of other servers and are deleted by an uninstall.
 
-The builds are not signed. Compare the download with `SHA256SUMS.txt`.
+## How an update is checked
+
+- Only published releases of this repository count. Drafts and pre-releases are never taken.
+- The installer must carry a signature that belongs to the public key inside the installed app and names exactly the offered version. Otherwise nothing is replaced. An old installer offered under a new number is refused too.
+- The private key is a secret of the repository. The release workflow uses it in a job that runs no build script and nothing that was built. If it leaks, tell us as described above: installed copies trust whoever has it.
+- An update is installed only while no window is open, no PC sound plays and no assistant is connected. The app keeps the old version until the new one has started, and puts it back if that takes longer than 90 seconds.
+- A copy that the installer did not make is only told about a new version.
+
+The installer has no Windows certificate, so Windows does not know its publisher. Compare your first download with `SHA256SUMS.txt`.

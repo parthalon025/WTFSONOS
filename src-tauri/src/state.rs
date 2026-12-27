@@ -8,7 +8,7 @@ use wtfsonos_core::{
 use wtfsonos_mcp::clients::Clients;
 use wtfsonos_pc_audio::LocalPcAudio;
 
-use crate::{desktop::Desktop, poller::Poller, window::Flyout};
+use crate::{desktop::Desktop, poller::Poller, updates::Updates, window::Flyout};
 
 /// Shared by every Tauri command. Tests build it from fakes.
 pub struct AppState {
@@ -20,6 +20,7 @@ pub struct AppState {
     pub desktop: Arc<dyn Desktop>,
     pub(crate) poller: Poller,
     pub(crate) flyout: Flyout,
+    pub(crate) updates: Updates,
     /// Held while a setting is applied to Windows and saved, so that two changes cannot mix.
     pub(crate) changing_settings: Mutex<()>,
     /// Held while a window is made, so that two clicks cannot make it twice.
@@ -42,6 +43,7 @@ impl AppState {
             desktop,
             poller: Poller::default(),
             flyout: Flyout::default(),
+            updates: Updates::default(),
             changing_settings: Mutex::default(),
             opening: Mutex::default(),
         }

@@ -26,7 +26,15 @@ The installer has one page and one button. When it is ready, WTFSONOS opens and 
 
 It installs for your user only, into `%LOCALAPPDATA%\WTFSONOS`, without administrator rights. If Microsoft's WebView2 runtime is missing, the installer downloads it.
 
-**To update or repair**, run an installer again. Your settings, connected assistants and startup entry stay, even while the app is open. An older installer changes nothing. There are no automatic updates yet.
+**To update or repair**, run an installer again. Your settings, connected assistants and startup entry stay, even while the app is open. An older installer changes nothing.
+
+### Automatic updates
+
+Once a day WTFSONOS looks for a newer version and installs it by itself, without a window. It waits until it is idle: no open window, no PC sound playing and no assistant connected. An assistant that is always open, such as Claude Desktop, therefore holds an update back until you close it.
+
+Your settings stay. If the new version does not start, the previous one comes back by itself, and **Settings** says so. That version is not tried again.
+
+To switch this off, open **Settings, Updates**. While it is off, nothing is asked or downloaded. A copy that you built yourself only tells you about a new version.
 
 ## Use
 
@@ -68,9 +76,18 @@ PC sound tools need the tray app to be running.
 
 The same page can connect an assistant to Sonos 27mcp, the official Sonos server, alone or together with WTFSONOS. It can also find music in your streaming services. It needs a Sonos sign-in, which the assistant keeps, it goes through the Sonos cloud, and it does not follow your volume cap. WTFSONOS only writes the address into the assistant's settings file. For Claude Desktop it opens the connectors page of your account instead.
 
+## What it contacts
+
+| What | Why | Switch it off |
+|---|---|---|
+| Your speakers, on your own network | To control them | |
+| `github.com` and the GitHub server that holds the downloads | To look for a newer version, once a day, and to download it | **Settings, Updates** |
+
+Nothing else, unless you click a link or connect an assistant. The installer downloads Microsoft's WebView2 runtime when it is missing. [SECURITY.md](SECURITY.md) has the details, and how an update is checked.
+
 ## Privacy
 
-- WTFSONOS sends nothing to its authors or to Sonos. It has no account, telemetry or update check of its own.
+- WTFSONOS sends nothing to its authors or to Sonos. It has no account and no telemetry. GitHub sees your internet address when the app looks for an update.
 - It talks to your speakers on your own network. Album art comes from the speakers. PC sound and announcements are served from your PC, only to the speakers that are to play them.
 - Settings, presets, recently played items and searches are files in `%APPDATA%\io.github.parthalon025.wtfsonos`. The interface's browser cache is in `%LOCALAPPDATA%\io.github.parthalon025.wtfsonos`.
 - Before an assistant's settings file is changed, a copy goes to the data folder. It can hold keys of other servers. An uninstall deletes the copies, also when you keep your settings.
@@ -116,7 +133,19 @@ You need Rust, Node.js and the Visual Studio C++ build tools. `node scripts/chec
 
 The acceptance test records files, registry, startup entries, sound outputs, firewall rules and assistant configurations, installs, waits while you use the app, uninstalls and compares. Any difference fails.
 
-A tag `vX.Y.Z` that matches the version in `ui/package.json` makes a draft release with an unsigned installer and its SHA-256 sum.
+### Release
+
+A tag `vX.Y.Z` that matches the version in `ui/package.json` makes a draft release with the installer, its signature for the updater, `latest.json` and the SHA-256 sum. Test the installer, then publish the draft: from then on, installed copies update themselves to it. A tag with a hyphen, such as `v1.0.0-beta.1`, makes a pre-release, which they never take.
+
+The workflow stops at once while one of these is missing:
+
+| What | Where |
+|---|---|
+| Private key for updates | Repository secret `TAURI_SIGNING_PRIVATE_KEY` |
+| Its password | Repository secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
+| Public key | `plugins.updater.pubkey` in `src-tauri/tauri.conf.json` |
+
+The owner of the repository makes the key once, with `ui\node_modules\.bin\tauri.cmd signer generate -w <a file outside the repository>`. The content of that file is the first secret, and the content of the `.pub` file beside it is the public key. Keep a copy of the private key in a safe place: without it, installed copies can never be updated again.
 
 ## License
 

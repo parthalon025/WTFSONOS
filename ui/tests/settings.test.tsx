@@ -1,5 +1,5 @@
 // Sound, alarms, presets, PC sound and settings.
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { expect, test } from 'vitest';
 
 import { createMockBackend } from '../src/contract/mock';
@@ -155,6 +155,40 @@ test('the theme is applied, and everything that touches Windows starts off', asy
   await waitFor(() => {
     expect(document.documentElement).not.toHaveAttribute('data-theme');
   });
+});
+
+test('automatic updates are on, say what they wait for and can be switched off', async () => {
+  const { backend, user } = show();
+  await open(user, 'Settings');
+  const updates = within(await screen.findByRole('region', { name: 'Updates' }));
+  const status = await updates.findByRole('status');
+  await waitFor(() => {
+    expect(status).toHaveTextContent('You have the newest version.');
+  });
+  act(() => {
+    backend.emit('update-changed', { state: { kind: 'waiting', version: '0.2.0' }, problem: null });
+  });
+  expect(status).toHaveTextContent(/Version 0\.2\.0 installs itself when WTFSONOS is idle/);
+  expect(updates.queryByRole('button')).not.toBeInTheDocument();
+
+  const automatic = updates.getByRole('switch', { name: 'Update WTFSONOS automatically' });
+  expect(automatic).toBeChecked();
+  await user.click(automatic);
+  expect(sent(backend).at(-1)?.args).toEqual({ change: { setting: 'automaticUpdates', value: false } });
+  await waitFor(() => {
+    expect(status).toHaveTextContent('WTFSONOS does not look for new versions.');
+  });
+});
+
+test('a version that does not install itself is told, with the reason and the page', async () => {
+  const backend = createMockBackend();
+  const problem = 'Version 0.2.0 did not work on this PC, so version 0.1.0 is back.';
+  backend.stub('get_update_status', () => ({ state: { kind: 'available', version: '0.2.0' }, problem }));
+  const { user } = show('main', backend);
+  await open(user, 'Settings');
+  expect(await screen.findByText(problem)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Open the download page' }));
+  expect(sent(backend).at(-1)?.args).toEqual({ page: 'newestRelease' });
 });
 
 test('rooms are pinned, hidden, renamed and bonded after a question', async () => {
