@@ -5118,11 +5118,15 @@ name = "wtfsonos-pc-audio"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "tracing",
  "wasapi",
  "windows",
+ "windows-core",
  "wtfsonos-core",
  "wtfsonos-fake",
 ]

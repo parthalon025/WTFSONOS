@@ -17,6 +17,7 @@ wtfsonos-mcp = { path = "crates/mcp" }
 wtfsonos-pc-audio = { path = "crates/pc-audio" }
 
 async-trait = "0.1.95"
+getrandom = "0.4.4"
 reqwest = { version = "0.13.5", default-features = false }
 rmcp = { version = "3.17.0", features = ["server", "macros", "schemars", "transport-io"] }
 roxmltree = "0.21.3"
@@ -38,6 +39,7 @@ tracing = "0.1.45"
 ts-rs = "12.0.1"
 wasapi = "0.28.0"
 windows = "0.62.2"
+windows-core = "0.62.2"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
