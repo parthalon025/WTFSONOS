@@ -2,6 +2,7 @@
 //! change is made under a lock, on the latest contents, and written in one step.
 
 use std::{
+    collections::BTreeMap,
     fs::{self, File, TryLockError},
     io::{self, Write},
     net::SocketAddr,
@@ -15,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     error::{Error, Result},
-    types::{HistoryEntry, OutputId, PlaybackSnapshot, Preset, Settings, System},
+    types::{HistoryEntry, ItemId, OutputId, PlaybackSnapshot, Preset, RoomId, Settings, System},
 };
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -60,6 +61,19 @@ pub struct History {
     pub played: Vec<HistoryEntry>,
     /// Newest first.
     pub searches: Vec<String>,
+    /// How to play each entry of `played` again.
+    pub sources: BTreeMap<ItemId, PlayedSource>,
+    /// What each coordinator was last heard playing, so that one play is recorded once.
+    pub now_playing: BTreeMap<RoomId, String>,
+    /// The queue track each coordinator last played, to return to after TV or radio.
+    pub queue_places: BTreeMap<RoomId, u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayedSource {
+    pub uri: String,
+    pub metadata: String,
 }
 
 impl Document for History {

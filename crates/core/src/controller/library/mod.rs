@@ -6,6 +6,7 @@ pub mod announcements;
 pub mod browse;
 pub mod favorites;
 pub mod history;
+mod items;
 pub mod playlists;
 pub mod presets;
 pub mod queue;

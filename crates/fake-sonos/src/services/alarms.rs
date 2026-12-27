@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::{Answer, INVALID_ACTION, INVALID_ARGS};
+use super::{Answer, INVALID_ACTION, INVALID_ARGS, NOT_COORDINATOR};
 use crate::{
     Request,
     state::{Alarm, Household, escape},
@@ -8,6 +8,7 @@ use crate::{
 
 const ALREADY_EXISTS: u16 = 801;
 const NO_SUCH_ALARM: u16 = 800;
+const TRANSITION_UNAVAILABLE: u16 = 701;
 
 /// Argument of `CreateAlarm`, and the attribute `ListAlarms` gives it back as.
 const FIELDS: [(&str, &str); 10] = [
@@ -25,6 +26,17 @@ const FIELDS: [(&str, &str); 10] = [
 
 pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
     match r.action.as_str() {
+        // An AVTransport action. The fake has no ringing alarm: a playing group stands for one.
+        "SnoozeAlarm" => {
+            if !h.is_coordinator(&r.player) {
+                return Err(NOT_COORDINATOR);
+            }
+            r.need("Duration")?;
+            if h.player(&r.player).transport.state != "PLAYING" {
+                return Err(TRANSITION_UNAVAILABLE);
+            }
+            Ok(vec![])
+        }
         "ListAlarms" => {
             let alarms: String = h.alarms.iter().map(describe).collect();
             Ok(vec![

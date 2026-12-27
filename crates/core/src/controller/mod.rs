@@ -41,6 +41,9 @@ macro_rules! define_controller {
             async fn capture_playback(&self, room: RoomId) -> Result<PlaybackSnapshot>;
             /// Put a room back as it was.
             async fn restore_playback(&self, snapshot: PlaybackSnapshot) -> Result<()>;
+            /// Make the group play its queue again, at the track it last played there. It does
+            /// not start playing.
+            async fn return_to_queue(&self, room: RoomId) -> Result<()>;
             /// Album art, fetched only from known speakers and only when it is an image.
             async fn load_art(&self, art: ArtId) -> Result<Art>;
         }
@@ -52,14 +55,19 @@ macro_rules! define_controller {
             })*)*
 
             async fn maintain(&self, system: &System) -> Result<()> {
-                control::volume::hold_locked_volumes(self, system).await?;
-                library::history::record_played(self, system).await
+                // Neither may stop the other.
+                let held = control::volume::hold_locked_volumes(self, system).await;
+                let recorded = library::history::record_played(self, system).await;
+                held.and(recorded)
             }
             async fn capture_playback(&self, room: RoomId) -> Result<PlaybackSnapshot> {
                 library::snapshot::capture_playback(self, room).await
             }
             async fn restore_playback(&self, snapshot: PlaybackSnapshot) -> Result<()> {
                 library::snapshot::restore_playback(self, snapshot).await
+            }
+            async fn return_to_queue(&self, room: RoomId) -> Result<()> {
+                library::queue::return_to_queue(self, room).await
             }
             async fn load_art(&self, art: ArtId) -> Result<Art> {
                 control::art::load_art(self, art).await
@@ -84,7 +92,6 @@ pub struct SonosController {
     pub(crate) household: Household,
     pub(crate) store: Store,
     pub(crate) cache: control::Cache,
-    #[expect(dead_code, reason = "used by library::announcements once it is written")]
     pub(crate) clips: Option<Arc<dyn ClipHost>>,
 }
 
