@@ -97,6 +97,14 @@ Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in
 
 `call` adds `InstanceID`, escapes values and turns error codes into `Error`. After error 701, 712 or 800 from a group command, or when no connection was made, it reads the topology again. It resends once, and only if the target changed. A request that timed out is never resent, because the speaker may have acted on it. Call `household.refresh()` after a command that changes groups or bonding.
 
+### What real speakers do with lists
+
+- **In shuffle mode `AddURIToQueue` puts the track anywhere** in the shown queue, and `FirstTrackNumberEnqueued` does not say where. `library/queue.rs` reads the queue before and after an addition to find what is new, and only then moves, removes or seeks. Never act on the returned number.
+- **A queued track can get another address** (`x-sonos-http` becomes `x-sonosapi-hls-static`). Compare tracks with `items::song`, the id inside the address.
+- **An edit by position names the song too.** Item ids carry the place and the song; `edit_queue` and `delete_saved_item` check them, or an `updateId`, before anything changes.
+- **A new or removed favorite is listed only after some seconds.** `library/favorites.rs` waits for it with a limit, shows the change as made meanwhile (`History::favorite_changes`, shared with the MCP processes) and does not add twice.
+- **`SaveQueue` can leave songs out** (134 were saved as 130). Never use a saved playlist as the only copy of a queue; say how many were left out.
+
 ### Limits on assistants
 
 `Caller::Assistant` is set only by the MCP mode. `household.rs` then:
@@ -187,7 +195,8 @@ If the PC loses power between steps 2 and 4, nobody goes back. Running an instal
 These calls are written but offered nowhere, because no real speaker has confirmed them yet:
 
 - **A clip of our own through the clip service** (`clipType` `CUSTOM`). Spoken text is therefore played the other way, with the music put back afterwards. The built-in chime does use the service.
-- **A favorite of anything but a saved playlist** (`add_favorite` with a track, an album or a station, and `add_playing_to_favorites`). The interface and the MCP tool offer "Add to favorites" for Sonos playlists only, for which it is confirmed.
+- **A favorite of anything but a saved playlist or a song from Apple Music.** `add_favorite` and `add_playing_to_favorites` refuse the rest, and `Item.favoritable` says what is offered. Albums and radio stations are issue 6. Songs of other services need their metadata confirmed first.
+- **Moving tracks of a queue that is in shuffle mode.** "Play next" adds and then moves the track behind the current one, which assumes that a move keeps the place asked for.
 
 ## Lanes and file ownership
 
