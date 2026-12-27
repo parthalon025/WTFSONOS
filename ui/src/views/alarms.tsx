@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { Button, Check, IconButton, Select, Setting, Switch, TextField } from '../components/controls';
 import { Confirm, Empty, Loaded } from '../components/feedback';
+import { useSavedMusic } from '../components/ItemList';
 import {
   type Alarm,
   type AlarmSettings,
@@ -10,6 +11,7 @@ import {
   type DateOrder,
   type Item,
   type Recurrence,
+  type RepeatMode,
   type System,
   useBackend,
 } from '../contract';
@@ -133,6 +135,18 @@ function AlarmForm({
           change({ durationMinutes: minutes ? Number(minutes) : null });
         }}
       />
+      <Select
+        label="When it ends"
+        value={draft.repeat}
+        options={[
+          ['off', 'Stop'],
+          ['all', 'Start again'],
+          ['one', 'Repeat the first track'],
+        ]}
+        onChange={(repeat: RepeatMode) => {
+          change({ repeat });
+        }}
+      />
       <Switch
         label="Shuffle"
         checked={draft.shuffle}
@@ -225,17 +239,7 @@ export function Alarms({ system }: { system: System }) {
   const backend = useBackend();
   const { run, say, room } = useApp();
   const alarms = useLoad('alarms', () => backend.call('list_alarms'), ['alarms']);
-  const sounds = useLoad(
-    'alarm-sounds',
-    async () => {
-      const [favorites, playlists] = await Promise.all([
-        backend.call('list_favorites'),
-        backend.call('list_playlists'),
-      ]);
-      return [...favorites, ...playlists].filter((item) => item.playable);
-    },
-    ['favorites', 'playlists'],
-  );
+  const sounds = useSavedMusic();
   const [editing, setEditing] = useState<Alarm | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Alarm | null>(null);
 
@@ -282,7 +286,7 @@ export function Alarms({ system }: { system: System }) {
           key={editing === 'new' ? 'new' : editing.id}
           alarm={editing === 'new' ? fresh : settingsOf(editing)}
           system={system}
-          sounds={sounds.data ?? []}
+          sounds={sounds}
           onSave={save}
           onCancel={() => {
             setEditing(null);

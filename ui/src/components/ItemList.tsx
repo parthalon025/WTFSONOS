@@ -7,6 +7,24 @@ import { useApp, useLoad } from '../state';
 import { Button, IconButton, Select } from './controls';
 import { Art } from './playback';
 
+/** What an alarm or a preset can be set to play: favorites, playlists and stations. */
+export function useSavedMusic(): Item[] {
+  const backend = useBackend();
+  const saved = useLoad(
+    'saved-music',
+    async () => {
+      const lists = await Promise.all([
+        backend.call('list_favorites'),
+        backend.call('list_playlists'),
+        backend.call('list_radio_stations'),
+      ]);
+      return lists.flat().filter((item) => item.playable);
+    },
+    ['favorites', 'playlists', 'radio'],
+  );
+  return saved.data ?? [];
+}
+
 /** What can be done with one item, besides playing it now. */
 function More({ item, children }: { item: Item; children?: ReactNode }) {
   const backend = useBackend();

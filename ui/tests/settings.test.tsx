@@ -43,11 +43,19 @@ test('an alarm is made for chosen days, switched off and deleted', async () => {
   await user.selectOptions(form.getByRole('combobox', { name: 'Repeat' }), 'Chosen days');
   await user.click(form.getByRole('checkbox', { name: 'Saturday' }));
   await user.selectOptions(form.getByRole('combobox', { name: 'Sound' }), 'Placeholder Radio');
+  await user.selectOptions(form.getByRole('combobox', { name: 'When it ends' }), 'Start again');
+  expect(form.getByRole('option', { name: 'Example FM' })).toBeInTheDocument();
   await user.click(form.getByRole('button', { name: 'Save alarm' }));
   expect(sent(backend).at(-1)).toMatchObject({
     command: 'create_alarm',
     args: {
-      alarm: { room: 'workshop', time: '07:00', recurrence: { kind: 'days', days: [1, 6] }, item: 'FV:2/1' },
+      alarm: {
+        room: 'workshop',
+        time: '07:00',
+        recurrence: { kind: 'days', days: [1, 6] },
+        item: 'FV:2/1',
+        repeat: 'all',
+      },
     },
   });
 

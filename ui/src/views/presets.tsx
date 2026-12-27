@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { Button, Check, IconButton, Select, Slider, Switch, TextField } from '../components/controls';
 import { Confirm, Empty, Loaded } from '../components/feedback';
+import { useSavedMusic } from '../components/ItemList';
 import {
   type Item,
   type Preset,
@@ -130,17 +131,7 @@ export function Presets({ system }: { system: System }) {
   const backend = useBackend();
   const { run, say, room } = useApp();
   const presets = useLoad('presets', () => backend.call('list_presets'), ['presets']);
-  const content = useLoad(
-    'preset-content',
-    async () => {
-      const [favorites, playlists] = await Promise.all([
-        backend.call('list_favorites'),
-        backend.call('list_playlists'),
-      ]);
-      return [...favorites, ...playlists].filter((item) => item.playable);
-    },
-    ['favorites', 'playlists'],
-  );
+  const content = useSavedMusic();
   const [editing, setEditing] = useState<{ id: PresetId | null; preset: PresetContents } | null>(null);
   const [deleting, setDeleting] = useState<Preset | null>(null);
 
@@ -172,7 +163,7 @@ export function Presets({ system }: { system: System }) {
           key={editing.id ?? 'new'}
           preset={editing.preset}
           system={system}
-          content={content.data ?? []}
+          content={content}
           onCancel={() => {
             setEditing(null);
           }}
