@@ -59,8 +59,14 @@ async function connect(port) {
     if (error) answer?.reject(new Error(error.message));
     else answer?.resolve(result);
   };
+  // A browser that ends, also when told to, may leave requests without an answer.
+  socket.onclose = () => {
+    for (const { reject } of waiting.values()) reject(new Error('The browser ended.'));
+    waiting.clear();
+  };
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN) throw new Error('The browser ended.');
       last += 1;
       waiting.set(last, { resolve, reject });
       socket.send(JSON.stringify({ id: last, method, params }));
