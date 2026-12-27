@@ -129,6 +129,19 @@ function interfacePackages() {
   return [...found.values()];
 }
 
+/** The fonts of the installer's pages, unchanged from this package. */
+function installerFonts() {
+  return [
+    {
+      name: 'geist',
+      version: '1.10.0',
+      licence: 'OFL-1.1',
+      source: 'https://www.npmjs.com/package/geist',
+      texts: licenceTexts(path.join(root, 'src-tauri', 'installer', 'fonts')),
+    },
+  ];
+}
+
 /** A licence text for a package that ships none. */
 function standardText(pkg, all) {
   if (pkg.licence === 'MPL-2.0') {
@@ -170,7 +183,7 @@ export function render(packages) {
 }
 
 function main() {
-  const text = render([...crates(), ...interfacePackages()]);
+  const text = render([...crates(), ...interfacePackages(), ...installerFonts()]);
   if (!process.argv.includes('--check')) {
     writeFileSync(output, text);
     console.log(`Wrote ${path.basename(output)}.`);

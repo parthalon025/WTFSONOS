@@ -39,7 +39,8 @@ jobs:
       - run: rustup toolchain install 1.92 --profile minimal
       - run: npm ci
         working-directory: ui
-      - run: ui\node_modules\.bin\tauri.cmd build --ci -- --locked
+      # Fails when the program names a folder of the PC that built it.
+      - run: node src-tauri/installer/build.mjs --ci -- --locked
       - name: SHA-256 sums
         shell: pwsh
         working-directory: target/release/bundle/nsis
