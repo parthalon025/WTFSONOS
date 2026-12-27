@@ -5,7 +5,7 @@
 
 use super::{alarms, history};
 use crate::{
-    controller::SonosController,
+    controller::{SonosController, control::art::art_id},
     didl::{self, DidlObject},
     error::{Error, Result},
     household::To,
@@ -128,7 +128,7 @@ pub(super) fn item(object: &DidlObject, id: String) -> Item {
         title: object.title.clone(),
         subtitle: object.creator.clone(),
         album: object.album.clone(),
-        art: didl::art_id(object.art_uri.as_deref()),
+        art: art_id(object.art_uri.as_deref(), uri_of(object)),
         duration_seconds: object.resource.as_ref().and_then(|r| r.duration_seconds),
         playable: !uri_of(object).is_empty(),
         container: false,

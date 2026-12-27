@@ -1,8 +1,8 @@
 //! TV, line-in, the queue and streams, and what starts by itself.
 
-use super::{capabilities::capabilities, locked, optional, zone};
+use super::{capabilities::capabilities, zone};
 use crate::{
-    controller::SonosController,
+    controller::{SonosController, library::queue},
     didl::{self, DidlObject, NO_ACCOUNT},
     error::{Error, Result},
     household::To,
@@ -17,6 +17,7 @@ pub async fn switch_source(c: &SonosController, room: RoomId, source: SourceChoi
     match source {
         SourceChoice::Tv => {
             require(c, &room, "a TV input", |can| can.tv).await?;
+            queue::remember_place(c, &coordinator).await?;
             // The room itself takes the TV, leaving a group it only follows.
             let uri = format!("x-sonos-htastream:{room}:spdif");
             load(c, To::Room(&room), &uri, "").await?;
@@ -25,21 +26,15 @@ pub async fn switch_source(c: &SonosController, room: RoomId, source: SourceChoi
         }
         SourceChoice::LineIn { room: input } => {
             require(c, &input, "line-in", |can| can.line_in).await?;
+            queue::remember_place(c, &coordinator).await?;
             let uri = format!("x-rincon-stream:{input}");
             load(c, To::Coordinator(&room), &uri, "").await?;
             transport(c, To::Coordinator(&room), "Play", &[("Speed", "1")]).await
         }
         SourceChoice::Queue => {
-            let last = locked(&c.cache.queue_tracks).get(&coordinator).copied();
-            let to = To::Coordinator(&room);
-            load(c, to, &format!("x-rincon-queue:{coordinator}#0"), "").await?;
-            if let Some(track) = last.filter(|track| *track > 1) {
-                let args = [("Unit", "TRACK_NR"), ("Target", &track.to_string())];
-                // The queue may have become shorter since.
-                optional(transport(c, to, "Seek", &args).await)?;
-            }
+            queue::return_to_queue(c, room.clone()).await?;
             // An empty queue is a fine source with nothing to start.
-            match transport(c, to, "Play", &[("Speed", "1")]).await {
+            match transport(c, To::Coordinator(&room), "Play", &[("Speed", "1")]).await {
                 Err(Error::TransitionUnavailable) => Ok(()),
                 other => other,
             }
@@ -71,6 +66,7 @@ pub async fn play_url(
         account: Some(NO_ACCOUNT.to_owned()),
         ..Default::default()
     });
+    queue::remember_place(c, &queue::lead(c, &room).await?).await?;
     let to = To::Coordinator(&room);
     load(c, to, url, &metadata).await?;
     transport(c, to, "Play", &[("Speed", "1")]).await

@@ -138,7 +138,9 @@ async fn deliver(
     let _turn = TURN.lock().await;
     let topology = c.household.refresh().await?;
     let clip = clips.host(&announcement, &speakers(&topology, &rooms)?).await?;
-    let loudness = Loudness { asked: volume, cap: c.household.volume_cap()? };
+    // The clip service does not go through `call`, so the cap is applied here.
+    let cap = c.household.assistant_limits()?.map(|limits| limits.volume_cap);
+    let loudness = Loudness { asked: volume, cap };
     let length = clip.duration.min(LONGEST) + TAIL;
 
     let mut others = Vec::new();

@@ -20,7 +20,7 @@ pub(super) fn queue_uri(lead: &RoomId) -> String {
 
 /// The room leading `room`'s group, read now: what follows changes what it plays, and telling a
 /// grouped room to change its source would pull it out of the group.
-pub(super) async fn lead(c: &SonosController, room: &RoomId) -> Result<RoomId> {
+pub(crate) async fn lead(c: &SonosController, room: &RoomId) -> Result<RoomId> {
     Ok(c.household.refresh().await?.group_of(room)?.coordinator().id.clone())
 }
 
@@ -91,6 +91,16 @@ async fn seek_track(c: &SonosController, lead: &RoomId, track: u32) -> Result<()
     seek(c, To::Coordinator(lead), "TRACK_NR", &track.to_string()).await
 }
 
+/// Notes where the queue is, before something else takes over as the source.
+pub(crate) async fn remember_place(c: &SonosController, lead: &RoomId) -> Result<()> {
+    let to = To::Coordinator(lead);
+    if media(c, to).await?.uri == queue_uri(lead) {
+        let track = position(c, to).await?.track;
+        history::set_queue_place(c, lead, Some(track))?;
+    }
+    Ok(())
+}
+
 /// Makes the queue the source. True when something else was.
 async fn select_queue(c: &SonosController, lead: &RoomId) -> Result<bool> {
     let to = To::Coordinator(lead);
@@ -111,7 +121,9 @@ async fn queue_place(c: &SonosController, lead: &RoomId) -> Result<Option<u32>> 
     }
 }
 
-pub async fn return_to_queue(c: &SonosController, room: RoomId) -> Result<()> {
+/// Makes the group play its queue again, at the track it last played there. It does not start
+/// playing.
+pub(crate) async fn return_to_queue(c: &SonosController, room: RoomId) -> Result<()> {
     let lead = lead(c, &room).await?;
     if !select_queue(c, &lead).await? {
         return Ok(());
@@ -165,10 +177,7 @@ pub(super) async fn play(
             let message = "Radio and inputs can only be played now, not added to the queue.";
             return Err(Error::InvalidInput(message.into()));
         }
-        if media(c, to).await?.uri == queue_uri(&lead) {
-            let track = position(c, to).await?.track;
-            history::set_queue_place(c, &lead, Some(track))?;
-        }
+        remember_place(c, &lead).await?;
         set_source(c, to, &what.uri, &what.metadata).await?;
         return start(c, to).await;
     }

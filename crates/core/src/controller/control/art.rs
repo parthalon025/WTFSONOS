@@ -13,7 +13,7 @@ const ART_PATHS: [&str; 2] = ["/getaa?", "/img/"];
 /// The art of something a speaker described. `art_uri` is its `albumArtURI`. A picture that is not
 /// on a speaker cannot be loaded, so the speaker is asked for the art of `track_uri` instead.
 pub(crate) fn art_id(art_uri: Option<&str>, track_uri: &str) -> Option<ArtId> {
-    let uri = art_uri.filter(|uri| !uri.is_empty())?;
+    let uri = art_uri.map(str::trim).filter(|uri| !uri.is_empty())?;
     if uri.starts_with('/') || address_in_url(uri).is_some() {
         return Some(ArtId(uri.to_owned()));
     }
@@ -81,5 +81,6 @@ mod tests {
         );
         assert_eq!(id(cover, ""), None);
         assert_eq!(art_id(None, "t"), None);
+        assert_eq!(id(" ", "t"), None);
     }
 }

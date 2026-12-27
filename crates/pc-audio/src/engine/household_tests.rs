@@ -38,7 +38,6 @@ async fn fetch(url: String) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs lanes core-control and core-library: remove this line when they are merged"]
 async fn a_room_plays_the_pc_and_then_its_queue_again() {
     let fake = FakeHousehold::start().await;
     fake.state().group(&[WORKSHOP, GREENHOUSE]);

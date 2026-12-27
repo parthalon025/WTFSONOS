@@ -101,7 +101,7 @@ Three things it cannot see, which the lanes must handle and test:
 | Document | Holds |
 |---|---|
 | `Settings` | The user's choices |
-| `Presets`, `History` | Presets; played items and searches |
+| `Presets`, `History` | Presets; played items, searches and each queue's last track |
 | `LastSystem` | The last known rooms and where they answered. `get_system` writes it, `get_cached_system` and discovery read it. |
 | `PcAudioRestore` | What to put back. **Write it before changing Windows.** |
 
@@ -150,8 +150,6 @@ Put new tests in a new file for your lane, for example `crates/core/tests/playba
 
 What each lane still has to add beyond its unwritten functions:
 
-- **core-control:** network discovery in `discovery.rs`, with the search address injectable (`FakeHousehold::ssdp_address` answers it), and no traffic outside 127.0.0.1 while `loopback_only()` is true. It must combine manual speakers, the last known rooms and the search.
-- **core-library:** `capture_playback` and `restore_playback` in `snapshot.rs`, which PC sound also uses. Remove the `#[expect(dead_code)]` on `SonosController::clips`.
 - **shell:** use the new discovery in `state.rs`. Create the windows, tray, poller, hotkeys and `art` scheme. List the app's commands in `build.rs`, so that each window gets only those it needs: until then every window may call every command.
 - **mcp:** remove the two `#[expect(dead_code)]` in `clients.rs`.
 

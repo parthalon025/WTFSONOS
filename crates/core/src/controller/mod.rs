@@ -41,9 +41,6 @@ macro_rules! define_controller {
             async fn capture_playback(&self, room: RoomId) -> Result<PlaybackSnapshot>;
             /// Put a room back as it was.
             async fn restore_playback(&self, snapshot: PlaybackSnapshot) -> Result<()>;
-            /// Make the group play its queue again, at the track it last played there. It does
-            /// not start playing.
-            async fn return_to_queue(&self, room: RoomId) -> Result<()>;
             /// Album art, fetched only from known speakers and only when it is an image.
             async fn load_art(&self, art: ArtId) -> Result<Art>;
         }
@@ -65,9 +62,6 @@ macro_rules! define_controller {
             }
             async fn restore_playback(&self, snapshot: PlaybackSnapshot) -> Result<()> {
                 library::snapshot::restore_playback(self, snapshot).await
-            }
-            async fn return_to_queue(&self, room: RoomId) -> Result<()> {
-                library::queue::return_to_queue(self, room).await
             }
             async fn load_art(&self, art: ArtId) -> Result<Art> {
                 control::art::load_art(self, art).await

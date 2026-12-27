@@ -239,12 +239,14 @@ async fn radio_plays_directly_and_the_queue_is_returned_to() {
     assert_eq!(s.queue(WORKSHOP), TRACKS);
 
     // The workshop was at the second track.
-    s.c.return_to_queue(workshop.clone()).await.unwrap();
+    s.c.switch_source(workshop.clone(), SourceChoice::Queue).await.unwrap();
     assert!(s.plays_queue(WORKSHOP));
-    assert_eq!(s.at(WORKSHOP), (2, "STOPPED"));
+    assert_eq!(s.at(WORKSHOP), (2, "PLAYING"));
+    // Choosing the queue when it is already the source only starts it.
     s.fake.forget_requests();
-    s.c.return_to_queue(workshop).await.unwrap();
-    assert!(s.fake.commands().is_empty());
+    s.c.switch_source(workshop, SourceChoice::Queue).await.unwrap();
+    let sent: Vec<_> = s.fake.commands().into_iter().map(|r| r.action).collect();
+    assert_eq!(sent, ["Play"]);
 }
 
 #[tokio::test]
@@ -598,7 +600,7 @@ async fn the_queue_place_seen_by_a_poll_is_returned_to() {
     s.poll(&playing(workshop.clone(), Source::Queue, "Track 3", Some(3))).await;
     // Another app switches to the TV or a station.
     s.fake.state().primary_mut(WORKSHOP).transport.uri = "x-rincon-mp3radio://a".into();
-    s.c.return_to_queue(workshop).await.unwrap();
+    s.c.switch_source(workshop, SourceChoice::Queue).await.unwrap();
     assert_eq!(s.at(WORKSHOP).0, 3);
 }
 
@@ -783,7 +785,6 @@ async fn presets_are_saved_replaced_and_deleted() {
 }
 
 #[tokio::test]
-#[ignore = "needs the grouping, volume, sound and shuffle commands of lane core-control"]
 async fn a_preset_is_captured_and_applied() {
     let s = setup().await;
     s.fake.state().group(&[WORKSHOP, BOATHOUSE]);

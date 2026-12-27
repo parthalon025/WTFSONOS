@@ -3,7 +3,6 @@
 use crate::{
     error::{Error, Result},
     soap::escape,
-    types::ArtId,
 };
 
 /// The value of the `desc` element for items that need no music service account.
@@ -31,12 +30,6 @@ pub fn account_for(uri: &str) -> Option<String> {
     let sid = query.split('&').find_map(|pair| pair.strip_prefix("sid="))?;
     let sid: u32 = sid.parse().ok()?;
     Some(service_account(sid.checked_mul(256)?.checked_add(7)?))
-}
-
-/// The id of the art an `albumArtURI` names, for `load_art`. It is the address as the speaker sent
-/// it: a path on any speaker, or a full address.
-pub fn art_id(art_uri: Option<&str>) -> Option<ArtId> {
-    art_uri.map(str::trim).filter(|uri| !uri.is_empty()).map(ArtId::from)
 }
 
 /// One `item` or `container`, as the speaker sent it. All text is unescaped and untrusted.
@@ -223,12 +216,6 @@ mod tests {
         assert_eq!(tunein.as_deref(), Some("SA_RINCON65031_"));
         assert_eq!(account_for("x-file-cifs://nas/a.flac"), None);
         assert_eq!(account_for("x-sonos-spotify:track?sid=4294967295"), None);
-    }
-
-    #[test]
-    fn empty_art_is_no_art() {
-        assert_eq!(art_id(Some(" ")), None);
-        assert_eq!(art_id(Some("/getaa?s=1")), Some(ArtId::from("/getaa?s=1")));
     }
 
     #[test]

@@ -36,8 +36,6 @@ pub(crate) struct Cache {
     /// From each speaker's description, which changes only with its software.
     players: Mutex<HashMap<PlayerId, Arc<capabilities::PlayerInfo>>>,
     rooms: Mutex<HashMap<RoomId, Probed>>,
-    /// The queue track each coordinator last played: switching back to the queue returns there.
-    queue_tracks: Mutex<HashMap<RoomId, u32>>,
     /// The last system written to disk, without the values that only count time.
     saved: Mutex<Option<System>>,
 }

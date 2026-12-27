@@ -183,8 +183,7 @@ async fn sources_are_switched_and_the_queue_comes_back_where_it_was() {
     assert!(matches!(refused, Err(Error::NotSupported(_))));
     s.assert_nothing_sent();
 
-    // The queue was at track 2 when last read.
-    s.system().await;
+    // The queue is at track 2. Leaving it remembers that, with no poll to do so.
     let line_in = SourceChoice::LineIn { room: workshop.clone() };
     s.controller.switch_source(workshop.clone(), line_in).await.unwrap();
     assert_eq!(playback(&s, WORKSHOP).await.state, PlaybackState::Playing);

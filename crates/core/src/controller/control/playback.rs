@@ -1,7 +1,7 @@
 //! Transport, play modes and the sleep timer. All of it belongs to the group, so it goes to the
 //! group's coordinator.
 
-use super::{art::art_id, locked, optional};
+use super::{art::art_id, optional};
 use crate::{
     controller::SonosController,
     didl::{self, DidlObject},
@@ -50,9 +50,6 @@ pub(crate) async fn read_playback(c: &SonosController, room: &RoomId) -> Result<
     let timed = matches!(source, Source::Queue | Source::PcAudio | Source::Other { .. });
     let duration = didl::parse_time(&text(&position, "TrackDuration")).filter(|d| *d > 0 && timed);
     let queue_position = text(&position, "Track").parse().ok().filter(|t| *t > 0 && queued);
-    if let Some(track) = queue_position {
-        locked(&c.cache.queue_tracks).insert(room.clone(), track);
-    }
 
     Ok(Playback {
         state: match transport.text("CurrentTransportState")? {
