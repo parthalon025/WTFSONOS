@@ -172,7 +172,7 @@ async fn entry(
         return Ok(None);
     }
     let item = Item {
-        id: ItemId(format!("h:{}", items::fingerprint(&what.uri))),
+        id: ItemId(format!("h:{}", items::fingerprint(&items::song(&what.uri)))),
         kind,
         title,
         subtitle,
@@ -181,6 +181,7 @@ async fn entry(
         duration_seconds,
         playable: true,
         container: false,
+        favoritable: items::apple_song(&what.uri).is_some(),
     };
     let played_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     let source = PlayedSource { uri: what.uri, metadata: what.metadata };

@@ -26,6 +26,18 @@ contract! {
         pub playable: bool,
         /// True when `browse_library` or `get_playlist` can list what is inside.
         pub container: bool,
+        /// True when `add_favorite` takes it: a Sonos playlist, or a song from Apple Music.
+        #[serde(default)]
+        pub favoritable: bool,
+    }
+
+    /// What saving the queue gave. Real speakers can leave songs out of the playlist.
+    pub struct SavedQueue {
+        pub playlist: Item,
+        /// Songs in the queue.
+        pub queued: u32,
+        /// Songs in the playlist. Null when that could not be read.
+        pub saved: Option<u32>,
     }
 
     #[derive(Copy, Eq)]

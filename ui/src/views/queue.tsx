@@ -2,12 +2,14 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { Button, Check, IconButton, TextField, useRowFocus } from '../components/controls';
-import { Confirm, Empty, Loaded } from '../components/feedback';
+import { Confirm, Empty, Loaded, Notice } from '../components/feedback';
+import { useAddFavorite } from '../components/ItemList';
 import {
   type CommandName,
   type Commands,
   type Group,
   type ItemPage,
+  type SavedQueue,
   type System,
   useBackend,
 } from '../contract';
@@ -29,6 +31,7 @@ function Tracks({ group, page, reload }: { group: Group; page: ItemPage; reload:
   const { list, focusAfter } = useRowFocus<HTMLOListElement>(updateId);
   const keys = rowKeys(items);
   const current = group.playback.source.kind === 'queue' ? group.playback.queuePosition : null;
+  const addFavorite = useAddFavorite();
 
   /** An edit of a changed list is refused: read the list again. */
   const edit = async <K extends CommandName>(
@@ -85,7 +88,11 @@ function Tracks({ group, page, reload }: { group: Group; page: ItemPage; reload:
               <button
                 type="button"
                 className="titles"
-                onClick={() => void run('play_queue_position', { room, index })}
+                onClick={() =>
+                  void run('play_queue_position', { room, index, updateId }).then((done) => {
+                    if (!done) reload();
+                  })
+                }
               >
                 <span className="title">{item.title}</span>
                 <span className="sub">
@@ -94,6 +101,15 @@ function Tracks({ group, page, reload }: { group: Group; page: ItemPage; reload:
                     .join(' · ')}
                 </span>
               </button>
+              {item.favoritable && (
+                <IconButton
+                  label={`Add ${item.title} to favorites`}
+                  icon="favorite"
+                  onClick={() => {
+                    addFavorite(item);
+                  }}
+                />
+              )}
               <IconButton
                 label={`Move ${item.title} up`}
                 icon="up"
@@ -132,6 +148,13 @@ function Tracks({ group, page, reload }: { group: Group; page: ItemPage; reload:
   );
 }
 
+/** Real speakers can leave songs out of the playlist. Undefined when they did not. */
+function shortSave({ playlist, queued, saved }: SavedQueue): string | undefined {
+  if (saved === null) return `Saved ${playlist.title}, but could not check that it holds every song.`;
+  if (saved >= queued) return undefined;
+  return `Saved ${playlist.title}, but ${queued - saved} of ${queued} songs were left out.`;
+}
+
 function QueueOf({ group, system }: { group: Group; system: System }) {
   const backend = useBackend();
   const { run, say, show } = useApp();
@@ -139,6 +162,7 @@ function QueueOf({ group, system }: { group: Group; system: System }) {
   const [limit, setLimit] = useState(PAGE);
   const [clearing, setClearing] = useState(false);
   const [title, setTitle] = useState<string | null>(null);
+  const [leftOut, setLeftOut] = useState<string>();
   const queue = useLoad(`queue/${room}`, () => backend.call('get_queue', { room, offset: 0, limit }), [
     'queue',
   ]);
@@ -191,7 +215,9 @@ function QueueOf({ group, system }: { group: Group; system: System }) {
             event.preventDefault();
             void run('save_queue_as_playlist', { room, title: title.trim() }).then((done) => {
               if (!done) return;
-              say(`Saved ${done.value.title}.`);
+              const short = shortSave(done.value);
+              setLeftOut(short);
+              if (!short) say(`Saved ${done.value.playlist.title}.`);
               setTitle(null);
             });
           }}
@@ -201,6 +227,23 @@ function QueueOf({ group, system }: { group: Group; system: System }) {
             Save
           </Button>
         </form>
+      )}
+      {leftOut && (
+        <Notice
+          report={{
+            kind: 'speakerError',
+            message: leftOut,
+            nextStep: 'The queue still has every song. Keep it until you have checked the playlist.',
+          }}
+        >
+          <IconButton
+            label="Dismiss"
+            icon="close"
+            onClick={() => {
+              setLeftOut(undefined);
+            }}
+          />
+        </Notice>
       )}
       <Loaded {...queue}>
         {(page) =>

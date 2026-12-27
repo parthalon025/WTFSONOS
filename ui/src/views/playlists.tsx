@@ -253,7 +253,7 @@ export function Playlists() {
           ) : (
             <ul className="list" aria-label="Playlists">
               {items.map((item) => (
-                <ItemRow key={item.id} item={item} onOpen={setOpen} keepable />
+                <ItemRow key={item.id} item={item} onOpen={setOpen} />
               ))}
             </ul>
           )

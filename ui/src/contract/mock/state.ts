@@ -26,7 +26,10 @@ const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
 export class MockHousehold {
   rooms = data.rooms();
   groups: Contract.Group[] = this.rooms.map((room) => this.newGroup(room.id));
-  queues = new Map<string, Contract.Item[]>([['workshop', data.tracks('Q:0', 12)]]);
+  /** The third track of the queue comes from Apple Music. */
+  queues = new Map<string, Contract.Item[]>([
+    ['workshop', data.tracks('Q:0', 12).map((track, i) => ({ ...track, favoritable: i === 2 }))],
+  ]);
   sounds = new Map(this.rooms.map((room) => [room.id, data.sound(room)]));
   updateId = 1;
   settings = data.settings;

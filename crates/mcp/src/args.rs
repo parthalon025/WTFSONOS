@@ -137,6 +137,9 @@ pub struct EditQueue {
     pub title: Option<String>,
     /// The updateId get_queue gave. With it, a queue that changed since is left alone.
     pub update_id: Option<u32>,
+    /// The ids get_queue gave for the tracks meant, in queue order. Each is checked to be still at
+    /// its place. "remove" and "reorder" need these or update_id.
+    pub item_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -381,7 +384,7 @@ pub struct ManagePlaylists {
     pub playlist_id: Option<String>,
     /// For "create", "rename" and "add_station".
     pub title: Option<String>,
-    /// For "add": an id from browse_music or get_queue. For "add_favorite": the id of a playlist.
+    /// For "add": an id from browse_music or get_queue. For "add_favorite": the id of a playlist or of an Apple Music song.
     pub item_id: Option<String>,
     /// "reorder": the position to move from, counting from 1.
     pub from: Option<u32>,
@@ -398,7 +401,7 @@ pub enum PlaylistAction {
     Add,
     Reorder,
     Rename,
-    /// Save a playlist as a favorite.
+    /// Save a playlist or a song from Apple Music as a favorite.
     AddFavorite,
     /// Save a radio station. Allowed together with play_url.
     AddStation,
@@ -412,7 +415,9 @@ pub struct DeleteSaved {
     pub kind: Saved,
     /// The id from list_alarms, browse_music or presets. For "playlist_track", the playlist's id.
     pub id: String,
-    /// "playlist_track": the position of the track, counting from 1.
+    /// "playlist_track": the id browse_music gave for the track, so that no other one is removed.
+    pub item_id: Option<String>,
+    /// "playlist_track": the position of the track, counting from 1. May be left out.
     pub position: Option<u32>,
 }
 

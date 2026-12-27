@@ -112,14 +112,15 @@ macro_rules! with_speaker_commands {
                 get_queue(room: RoomId, offset: u32, limit: u32) -> ItemPage;
                 /// Play any item: a favorite, playlist, station, library entry or history entry.
                 play_item(room: RoomId, item: ItemId, mode: PlayMode) -> ();
-                /// Jump to a 0-based place in the queue and play.
-                play_queue_position(room: RoomId, index: u32) -> ();
+                /// Jump to a 0-based place in the queue and play. With `update_id`, only while the
+                /// queue is still the one that was read.
+                play_queue_position(room: RoomId, index: u32, update_id: Option<u32>) -> ();
                 /// Remove items by 0-based index.
                 remove_from_queue(room: RoomId, indexes: Vec<u32>, update_id: u32) -> ();
                 /// Move `count` items from `start` to before `insert_before`. All 0-based.
                 move_in_queue(room: RoomId, start: u32, count: u32, insert_before: u32, update_id: u32) -> ();
                 clear_queue(room: RoomId) -> ();
-                save_queue_as_playlist(room: RoomId, title: String) -> Item;
+                save_queue_as_playlist(room: RoomId, title: String) -> SavedQueue;
             }
             library::playlists {
                 list_playlists() -> Vec<Item>;
@@ -134,6 +135,7 @@ macro_rules! with_speaker_commands {
             library::favorites {
                 /// In the user's own order.
                 list_favorites() -> Vec<Item>;
+                /// A Sonos playlist or a song from Apple Music. Returns once the speakers list it.
                 add_favorite(item: ItemId) -> ();
                 /// Add what the room plays now.
                 add_playing_to_favorites(room: RoomId) -> ();

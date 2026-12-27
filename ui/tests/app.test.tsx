@@ -5,6 +5,7 @@ import { expect, test } from 'vitest';
 import { App } from '../src/App';
 import { BackendContext, currentWindow } from '../src/contract';
 import { createMockBackend } from '../src/contract/mock';
+import { playlists } from '../src/contract/mock/data';
 import { open, sent, show } from './show';
 
 const card = async (name: string) => {
@@ -612,6 +613,39 @@ test('after coming back, the app says so once', async () => {
     });
   });
   expect(screen.queryByRole('heading', { name: 'Back together' })).not.toBeInTheDocument();
+});
+
+test('a song from Apple Music in the queue can be added to favorites', async () => {
+  const { backend, user } = show();
+  await open(user, 'Queue');
+  const add = await screen.findByRole('button', { name: 'Add Track 3 to favorites' });
+  expect(screen.getAllByRole('button', { name: / to favorites$/ })).toHaveLength(1);
+  await user.click(add);
+  expect(sent(backend).at(-1)).toEqual({ command: 'add_favorite', args: { item: 'Q:0/3' } });
+  expect(await screen.findByText('Track 3 added to favorites.')).toBeInTheDocument();
+});
+
+test('saving the queue says when songs were left out', async () => {
+  const { backend, user } = show();
+  await open(user, 'Queue');
+  backend.stub('save_queue_as_playlist', () => ({
+    playlist: playlists()[0] ?? expect.fail('no playlist'),
+    queued: 134,
+    saved: 130,
+  }));
+  await user.click(await screen.findByRole('button', { name: 'Save as playlist' }));
+  await user.type(screen.getByRole('textbox', { name: 'Playlist name' }), 'Keepers');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('4 of 134 songs were left out');
+});
+
+test('a removed favorite is gone at once, before the speakers answer', async () => {
+  const { backend, user } = show();
+  await open(user, 'Music');
+  await user.click(await screen.findByRole('button', { name: 'More for Placeholder Radio' }));
+  backend.stub('remove_favorite', () => new Promise<null>(() => {}));
+  await user.click(screen.getByRole('button', { name: 'Remove from favorites' }));
+  expect(screen.getByRole('list', { name: 'Favorites' })).not.toHaveTextContent('Placeholder Radio');
 });
 
 // No other kind of favorite is confirmed on real speakers yet.

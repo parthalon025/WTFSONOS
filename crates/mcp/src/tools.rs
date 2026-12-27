@@ -10,8 +10,8 @@ use wtfsonos_core::{
     Error, Result,
     types::{
         AlarmId, AlarmSettings, Announcement, AssistantSettings, Autoplay, AutoplaySource,
-        DeviceControlChange, ItemId, ItemPage, PresetId, Recurrence, RepeatMode, RoomId, Settings,
-        SoundChange, SourceChoice, SurroundMusicMode, System,
+        DeviceControlChange, ItemId, ItemPage, PresetId, Recurrence, RepeatMode, RoomId,
+        SavedQueue, Settings, SoundChange, SourceChoice, SurroundMusicMode, System,
     },
 };
 
@@ -306,7 +306,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Remove, clear, reorder, jump within or save the queue. Removing and clearing cannot be undone.",
+        description = "Remove, clear, reorder, jump within or save the queue. Call get_queue first and pass the item_ids of the tracks meant: in shuffle mode added songs land anywhere. Removing and clearing cannot be undone.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -320,32 +320,83 @@ impl Server {
     ) -> Result<Json<Done>, Failure> {
         use args::QueueAction as A;
         let (c, room) = (self.controller(), self.room(&args.target).await?);
-        let start = || from_one(needed(args.start, "Give start, a position counting from 1.")?);
-        let update_id = async || match args.update_id {
-            Some(id) => Ok::<_, Error>(id),
-            None => Ok(c.get_queue(room.clone(), 0, 1).await?.update_id),
+        let meant = args.item_ids.unwrap_or_default();
+        // Where the named tracks are, and the update id of the queue that was checked.
+        let checked = if meant.is_empty() {
+            None
+        } else {
+            let queue = c.get_queue(room.clone(), 0, u32::MAX).await?;
+            Some((places(&queue, &meant)?, queue.update_id))
+        };
+        let start = || -> Result<u32> {
+            let given = args.start.map(from_one).transpose()?;
+            let named = checked.as_ref().map(|(places, _)| places[0]);
+            match (given, named) {
+                (Some(given), Some(named)) if given != named => Err(Error::ListChanged),
+                (given, named) => {
+                    needed(named.or(given), "Give start, a position counting from 1.")
+                }
+            }
+        };
+        // Changing a queue by position alone could hit another song than the one meant.
+        let read = || {
+            let update_id = checked.as_ref().map(|(_, id)| *id).or(args.update_id);
+            let message = "Give item_ids or update_id from get_queue, so that no other track is \
+                           changed.";
+            needed(update_id, message)
+        };
+        let count = || -> Result<u32> {
+            match (args.count, checked.as_ref()) {
+                (Some(count), Some((places, _))) if count as usize != places.len() => {
+                    Err(invalid("count and item_ids name a different number of tracks."))
+                }
+                (count, named) => {
+                    let named = named.and_then(|(places, _)| u32::try_from(places.len()).ok());
+                    Ok(count.or(named).unwrap_or(1))
+                }
+            }
+        };
+        // Tracks to move go as one block.
+        let together = || match &checked {
+            Some((places, _)) if places.windows(2).any(|pair| pair[0] + 1 != pair[1]) => {
+                Err(invalid("Move neighbouring tracks, named in queue order."))
+            }
+            _ => Ok(()),
         };
         match args.action {
             A::Remove => {
-                let (first, count) = (start()?, args.count.unwrap_or(1));
-                let end = first.checked_add(count).filter(|_| (1..=10_000).contains(&count));
-                let end = needed(end, "Remove 1 to 10000 tracks at a time.")?;
-                let id = update_id().await?;
-                c.remove_from_queue(room.clone(), (first..end).collect(), id).await?;
+                let indexes = match &checked {
+                    Some((places, _)) => {
+                        start()?;
+                        count()?;
+                        places.clone()
+                    }
+                    None => {
+                        let (first, count) = (start()?, count()?);
+                        let end = first.checked_add(count);
+                        let end = end.filter(|_| (1..=10_000).contains(&count));
+                        (first..needed(end, "Remove 1 to 10000 tracks at a time.")?).collect()
+                    }
+                };
+                c.remove_from_queue(room.clone(), indexes, read()?).await?;
             }
             A::Clear => c.clear_queue(room.clone()).await?,
             A::Reorder => {
-                let (first, count) = (start()?, args.count.unwrap_or(1));
+                together()?;
+                let (first, count) = (start()?, count()?);
                 let before = needed(args.insert_before, "Give insert_before, a position.")?;
-                let id = update_id().await?;
-                c.move_in_queue(room.clone(), first, count, from_one(before)?, id).await?;
+                let before = from_one(before)?;
+                c.move_in_queue(room.clone(), first, count, before, read()?).await?;
             }
-            A::JumpTo => c.play_queue_position(room.clone(), start()?).await?,
+            A::JumpTo => {
+                let update_id = checked.as_ref().map(|(_, id)| *id).or(args.update_id);
+                c.play_queue_position(room.clone(), start()?, update_id).await?;
+            }
             A::SaveAsPlaylist => {
                 let title = needed(args.title, "Give the playlist a title.")?;
-                let playlist = c.save_queue_as_playlist(room.clone(), title).await?;
-                let item = Some(ItemView::from(&playlist));
-                return Ok(Json(Done { done: "Saved the queue.".to_owned(), item }));
+                let saved = c.save_queue_as_playlist(room.clone(), title).await?;
+                let item = Some(ItemView::from(&saved.playlist));
+                return Ok(Json(Done { done: saved_queue(&saved), item }));
             }
         }
         done(format!("The queue of {} is changed.", clean(&args.target)))
@@ -637,13 +688,8 @@ impl Server {
                 done("Renamed the playlist.")
             }
             A::AddFavorite => {
-                let item = ItemId(needed(args.item_id, "Give item_id, the id of a playlist.")?);
-                // Real speakers have confirmed no other kind yet. See ARCHITECTURE.md.
-                if !c.list_playlists().await?.iter().any(|playlist| playlist.id == item) {
-                    let message = "Only a Sonos playlist can be saved as a favorite for now.";
-                    return Err(invalid(message).into());
-                }
-                c.add_favorite(item).await?;
+                let message = "Give item_id, the id of a playlist or a song.";
+                c.add_favorite(ItemId(needed(args.item_id, message)?)).await?;
                 done("Saved to favorites.")
             }
             A::AddStation => {
@@ -680,10 +726,15 @@ impl Server {
             args::Saved::Alarm => c.delete_alarm(AlarmId(args.id)).await?,
             args::Saved::Playlist => c.delete_playlist(ItemId(args.id)).await?,
             args::Saved::PlaylistTrack => {
-                let index = from_one(needed(args.position, "Give the position of the track.")?)?;
+                let message = "Give item_id, the id browse_music gave for the track.";
+                let meant = [needed(args.item_id, message)?];
                 let id = ItemId(args.id);
-                let update_id = c.get_playlist(id.clone(), 0, 1).await?.update_id;
-                c.remove_from_playlist(id, vec![index], update_id).await?;
+                let page = c.get_playlist(id.clone(), 0, u32::MAX).await?;
+                let index = places(&page, &meant)?[0];
+                if args.position.map(from_one).transpose()?.is_some_and(|given| given != index) {
+                    return Err(Error::ListChanged.into());
+                }
+                c.remove_from_playlist(id, vec![index], page.update_id).await?;
             }
             args::Saved::Favorite => c.remove_favorite(ItemId(args.id)).await?,
             args::Saved::RadioStation => c.remove_radio_station(ItemId(args.id)).await?,
@@ -929,6 +980,36 @@ fn invalid(message: &str) -> Error {
 /// An argument that this action cannot do without.
 fn needed<T>(value: Option<T>, message: &str) -> Result<T> {
     value.ok_or_else(|| invalid(message))
+}
+
+/// The places, in order, of the items with these ids. An id names a place and what was there, so one
+/// that is gone means that the list changed.
+fn places(page: &ItemPage, ids: &[String]) -> Result<Vec<u32>> {
+    let place = |id: &String| {
+        let found = (page.offset..).zip(&page.items).find(|(_, item)| item.id.as_str() == id);
+        found.map(|(place, _)| place).ok_or(Error::ListChanged)
+    };
+    let mut places = ids.iter().map(place).collect::<Result<Vec<_>>>()?;
+    places.sort_unstable();
+    places.dedup();
+    Ok(places)
+}
+
+/// What to tell about a saved queue. Real speakers can leave songs out of the playlist.
+fn saved_queue(saved: &SavedQueue) -> String {
+    let queued = saved.queued;
+    match saved.saved {
+        Some(kept) if kept < queued => format!(
+            "Saved the queue, but {} of {queued} songs were left out: the playlist holds {kept}. \
+             The queue still has all of them.",
+            queued - kept
+        ),
+        Some(_) => "Saved the queue.".to_owned(),
+        None => format!(
+            "Saved the queue of {queued} songs, but the playlist could not be read back to see that \
+             it holds them all."
+        ),
+    }
 }
 
 /// Assistants count from 1, lists from 0.

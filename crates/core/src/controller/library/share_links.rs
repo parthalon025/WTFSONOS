@@ -1,6 +1,9 @@
 //! Links copied from a music service, sent to the speaker in the form SoCo's ShareLink plugin uses.
 
-use super::{items::Playable, queue};
+use super::{
+    items::{self, Playable},
+    queue,
+};
 use crate::{
     controller::SonosController,
     didl::{self, DidlObject},
@@ -57,7 +60,7 @@ impl MusicService {
     fn types(self) -> &'static [u32] {
         match self {
             Self::Spotify => &[2311, 3079],
-            Self::AppleMusic => &[52231],
+            Self::AppleMusic => &[items::APPLE_MUSIC],
             Self::Tidal => &[44551],
             Self::Deezer => &[519],
         }

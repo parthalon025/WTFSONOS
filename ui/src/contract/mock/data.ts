@@ -129,6 +129,7 @@ export function item(id: string, kind: Item['kind'], title: string, changes: Par
     durationSeconds: null,
     playable: true,
     container: false,
+    favoritable: id.startsWith('SQ:'),
     ...changes,
   };
 }

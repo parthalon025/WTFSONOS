@@ -103,6 +103,10 @@ pub struct PlaybackSnapshot {
     pub uri_metadata: String,
     /// 1-based queue position, when `uri` is a queue.
     pub track: Option<u32>,
+    /// The address of that track, to find it again when the queue changed. Losing it only loses
+    /// that, so an older app may drop it.
+    #[serde(default)]
+    pub track_uri: Option<String>,
     pub position_seconds: Option<u32>,
     pub volume: u8,
     pub muted: bool,

@@ -33,6 +33,13 @@ pub enum Error {
     UnsupportedFormat,
     #[error("The list changed while you were editing it.")]
     ListChanged,
+    #[error(
+        "The queue changed while this was being added, so nothing in it was removed or moved. The \
+         new music is in the queue."
+    )]
+    QueueMoved,
+    #[error("The speakers do not show the change to your favorites yet.")]
+    FavoritesNotUpdated,
     #[error("This speaker does not support {0}.")]
     NotSupported(String),
     #[error("{service} is not linked to your Sonos system.")]
@@ -86,11 +93,13 @@ impl Error {
             | Self::Announcing
             | Self::CannotGoBack
             | Self::NotSupported(_) => ErrorKind::NotSupported,
-            Self::ListChanged => ErrorKind::ListChanged,
+            Self::ListChanged | Self::QueueMoved => ErrorKind::ListChanged,
             Self::ServiceNotLinked { .. } => ErrorKind::ServiceNotLinked,
             Self::InvalidInput(_) => ErrorKind::InvalidInput,
             Self::AssistantNotAllowed(_) => ErrorKind::AssistantNotAllowed,
-            Self::Refused { .. } | Self::BadResponse(_) => ErrorKind::SpeakerError,
+            Self::Refused { .. } | Self::BadResponse(_) | Self::FavoritesNotUpdated => {
+                ErrorKind::SpeakerError
+            }
             Self::Storage(_) | Self::DamagedData(_) | Self::NewerData => ErrorKind::Storage,
             Self::PcAudio(_) | Self::AppNotRunning => ErrorKind::PcAudio,
             Self::System(_) => ErrorKind::System,
@@ -104,6 +113,8 @@ impl Error {
                 "Check that this PC is on the same network as your speakers, or add a speaker by address."
             }
             Self::RoomNotFound | Self::ItemNotFound | Self::ListChanged => "Refresh and try again.",
+            Self::QueueMoved => "Look at the queue before adding it again.",
+            Self::FavoritesNotUpdated => "Look at your favorites again in a moment.",
             Self::Unreachable | Self::TimedOut(_) => {
                 "Check that the speaker has power and is on your network, then try again."
             }

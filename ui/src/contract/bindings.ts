@@ -260,7 +260,11 @@ subtitle: string | null, album: string | null, art: ArtId | null, durationSecond
 /**
  * True when `browse_library` or `get_playlist` can list what is inside.
  */
-container: boolean, };
+container: boolean, 
+/**
+ * True when `add_favorite` takes it: a Sonos playlist, or a song from Apple Music.
+ */
+favoritable: boolean, };
 
 /**
  * Anything playable: a favorite, playlist, station, library entry or history entry. Opaque.
@@ -458,6 +462,19 @@ reachable: boolean, };
  * A room: the id of its primary player. Bonded speakers share their primary's room.
  */
 export type RoomId = string;
+
+/**
+ * What saving the queue gave. Real speakers can leave songs out of the playlist.
+ */
+export type SavedQueue = { playlist: Item, 
+/**
+ * Songs in the queue.
+ */
+queued: number, 
+/**
+ * Songs in the playlist. Null when that could not be read.
+ */
+saved: number | null, };
 
 /**
  * One setting to change.
@@ -690,14 +707,17 @@ export interface Commands {
   get_queue: { args: { room: RoomId; offset: number; limit: number }; result: ItemPage };
   /** Play any item: a favorite, playlist, station, library entry or history entry. */
   play_item: { args: { room: RoomId; item: ItemId; mode: PlayMode }; result: null };
-  /** Jump to a 0-based place in the queue and play. */
-  play_queue_position: { args: { room: RoomId; index: number }; result: null };
+  /**
+   * Jump to a 0-based place in the queue and play. With `update_id`, only while the
+   * queue is still the one that was read.
+   */
+  play_queue_position: { args: { room: RoomId; index: number; updateId: number | null }; result: null };
   /** Remove items by 0-based index. */
   remove_from_queue: { args: { room: RoomId; indexes: Array<number>; updateId: number }; result: null };
   /** Move `count` items from `start` to before `insert_before`. All 0-based. */
   move_in_queue: { args: { room: RoomId; start: number; count: number; insertBefore: number; updateId: number }; result: null };
   clear_queue: { args: { room: RoomId }; result: null };
-  save_queue_as_playlist: { args: { room: RoomId; title: string }; result: Item };
+  save_queue_as_playlist: { args: { room: RoomId; title: string }; result: SavedQueue };
   list_playlists: { args: Record<string, never>; result: Array<Item> };
   get_playlist: { args: { playlist: ItemId; offset: number; limit: number }; result: ItemPage };
   create_playlist: { args: { title: string }; result: Item };
@@ -708,6 +728,7 @@ export interface Commands {
   delete_playlist: { args: { playlist: ItemId }; result: null };
   /** In the user's own order. */
   list_favorites: { args: Record<string, never>; result: Array<Item> };
+  /** A Sonos playlist or a song from Apple Music. Returns once the speakers list it. */
   add_favorite: { args: { item: ItemId }; result: null };
   /** Add what the room plays now. */
   add_playing_to_favorites: { args: { room: RoomId }; result: null };

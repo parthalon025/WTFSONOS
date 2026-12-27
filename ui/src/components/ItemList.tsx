@@ -25,12 +25,24 @@ export function useSavedMusic(): Item[] {
   return saved.data ?? [];
 }
 
+/** Adding can take some seconds: the speakers list a new favorite late. */
+export function useAddFavorite(): (item: Item) => void {
+  const { run, say } = useApp();
+  return (item) => {
+    say(`Adding ${item.title} to favorites…`);
+    void run('add_favorite', { item: item.id }).then((done) => {
+      say(done ? `${item.title} added to favorites.` : '');
+    });
+  };
+}
+
 /** What can be done with one item, besides playing it now. */
-function More({ item, keepable, children }: { item: Item; keepable: boolean; children?: ReactNode }) {
+function More({ item, children }: { item: Item; children?: ReactNode }) {
   const backend = useBackend();
   const { run, say, room } = useApp();
   const playlists = useLoad('playlists', () => backend.call('list_playlists'), ['playlists']);
   const [choosing, setChoosing] = useState(false);
+  const addFavorite = useAddFavorite();
 
   const enqueue = async (mode: PlayMode, done: string) => {
     if (room && (await run('play_item', { room: room.id, item: item.id, mode }))) say(done);
@@ -44,13 +56,11 @@ function More({ item, keepable, children }: { item: Item; keepable: boolean; chi
           <Button onClick={() => void enqueue('add', `${item.title} added to the queue.`)}>
             Add to queue
           </Button>
-          {keepable && (
+          {item.favoritable && (
             <Button
-              onClick={() =>
-                void run('add_favorite', { item: item.id }).then((done) => {
-                  if (done) say(`${item.title} added to favorites.`);
-                })
-              }
+              onClick={() => {
+                addFavorite(item);
+              }}
             >
               Add to favorites
             </Button>
@@ -95,7 +105,6 @@ export function ItemRow({
   onOpen,
   extra,
   lead,
-  keepable = false,
 }: {
   item: Item;
   onOpen?: ((item: Item) => void) | undefined;
@@ -103,8 +112,6 @@ export function ItemRow({
   extra?: ReactNode;
   /** Shown before the art, such as a checkbox. */
   lead?: ReactNode;
-  /** Offers to add it to the favorites. Real speakers have confirmed that for Sonos playlists only. */
-  keepable?: boolean;
 }) {
   const { run, say, room, system } = useApp();
   const [open, setOpen] = useState(false);
@@ -161,9 +168,7 @@ export function ItemRow({
       </div>
       {open && (
         <div className="panel">
-          <More item={item} keepable={keepable}>
-            {extra}
-          </More>
+          <More item={item}>{extra}</More>
         </div>
       )}
     </li>

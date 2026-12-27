@@ -67,6 +67,20 @@ pub struct History {
     pub now_playing: BTreeMap<RoomId, String>,
     /// The queue track each coordinator last played, to return to after TV or radio.
     pub queue_places: BTreeMap<RoomId, u32>,
+    /// Favorites added or removed a moment ago, which the speakers may not list that way yet. Kept
+    /// here so that the window and the assistants both see them, and neither adds one twice.
+    pub favorite_changes: Vec<FavoriteChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteChange {
+    /// `FV:2/<n>`.
+    pub id: String,
+    /// What was sent to add it. None for one that was removed.
+    pub elements: Option<String>,
+    /// Seconds since 1970, UTC.
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

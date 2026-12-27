@@ -14,7 +14,18 @@ function Favorites() {
   const backend = useBackend();
   const { run } = useApp();
   const favorites = useLoad('favorites', () => backend.call('list_favorites'), ['favorites']);
-  const order = favorites.data?.map((item) => item.id).join() ?? '';
+  // Gone from the list at once: the speakers go on listing a removed favorite for some seconds.
+  const [removed, setRemoved] = useState<string[]>([]);
+  const shown = favorites.data?.filter((item) => !removed.includes(item.id)) ?? null;
+  const order = shown?.map((item) => item.id).join() ?? '';
+  const remove = (id: string) => {
+    setRemoved((old) => [...old, id]);
+    void run('remove_favorite', { item: id }).then((done) => {
+      if (done) return;
+      setRemoved((old) => old.filter((each) => each !== id));
+      favorites.reload();
+    });
+  };
   const { list, focusAfter } = useRowFocus<HTMLUListElement>(order);
   const reorder = (items: Item[], from: number, to: number) => {
     const ids = items.map((item) => item.id);
@@ -23,10 +34,12 @@ function Favorites() {
     void run('set_favorite_order', { items: ids });
   };
   return (
-    <Loaded {...favorites}>
+    <Loaded {...favorites} data={shown}>
       {(items) =>
         items.length === 0 ? (
-          <Empty>No favorites yet. Under Playlists, use More on one, then Add to favorites.</Empty>
+          <Empty>
+            No favorites yet. Use More on a playlist or an Apple Music song, then Add to favorites.
+          </Empty>
         ) : (
           <ul className="list" aria-label="Favorites" ref={list}>
             {items.map((item, index) => (
@@ -58,7 +71,7 @@ function Favorites() {
                     <Button
                       onClick={() => {
                         focusAfter({ row: index, action: 'more' });
-                        void run('remove_favorite', { item: item.id });
+                        remove(item.id);
                       }}
                     >
                       Remove from favorites

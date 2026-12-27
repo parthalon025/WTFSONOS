@@ -220,7 +220,7 @@ async fn a_grouped_room_adds_to_the_groups_queue_and_stays_grouped() {
     let album = s.album().await;
     s.c.play_item(s.room(BOATHOUSE), album.id, PlayMode::Add).await.unwrap();
     assert_eq!(s.queue(WORKSHOP).len(), 8);
-    s.c.play_queue_position(s.room(BOATHOUSE), 3).await.unwrap();
+    s.c.play_queue_position(s.room(BOATHOUSE), 3, None).await.unwrap();
     assert_eq!(s.at(WORKSHOP), (4, "PLAYING"));
     assert_eq!(s.fake.state().grouped_with(BOATHOUSE), [WORKSHOP, BOATHOUSE]);
 }
@@ -254,7 +254,7 @@ async fn playlists_are_made_filled_edited_and_deleted() {
     let s = setup().await;
     let workshop = s.room(WORKSHOP);
     let saved = s.c.save_queue_as_playlist(workshop.clone(), " Evening ".into()).await.unwrap();
-    assert_eq!(saved.title, "Evening");
+    assert_eq!(saved.playlist.title, "Evening");
     let playlist = s.c.create_playlist("Rock & <Roll>".into()).await.unwrap();
     let album = s.album().await;
     s.c.add_to_playlist(playlist.id.clone(), album.id).await.unwrap();
@@ -277,7 +277,7 @@ async fn playlists_are_made_filled_edited_and_deleted() {
     let lists = s.c.list_playlists().await.unwrap();
     assert_eq!(titles(&lists), ["Morning", "Evening", "Night"]);
     s.c.delete_playlist(playlist.id).await.unwrap();
-    s.c.delete_playlist(saved.id).await.unwrap();
+    s.c.delete_playlist(saved.playlist.id).await.unwrap();
     assert_eq!(titles(&s.c.list_playlists().await.unwrap()), ["Morning"]);
 }
 
@@ -319,36 +319,230 @@ async fn favorites_are_added_ordered_and_removed() {
     let s = setup().await;
     let station = s.favorite().await;
     let album = s.album().await;
-    s.c.add_favorite(album.id.clone()).await.unwrap();
-    s.c.add_favorite(album.id).await.unwrap();
+    assert!(!album.favoritable);
+    // Albums and radio stations are not confirmed as favorites on real speakers.
+    for refused in [album.id, station.id.clone()] {
+        let added = s.c.add_favorite(refused).await;
+        assert!(matches!(added, Err(Error::InvalidInput(_))), "{added:?}");
+    }
+    let morning = s.c.list_playlists().await.unwrap().remove(0);
+    assert!(morning.favoritable);
+    s.c.add_favorite(morning.id.clone()).await.unwrap();
+    s.c.add_favorite(morning.id).await.unwrap();
     let listed = s.c.list_favorites().await.unwrap();
-    assert_eq!(titles(&listed), ["Placeholder Radio", "Test & Measure"]);
+    assert_eq!(titles(&listed), ["Placeholder Radio", "Morning"]);
     assert!(listed[1].playable);
-    assert_eq!(listed[1].kind, ItemKind::Album);
+    assert_eq!(listed[1].kind, ItemKind::Playlist);
     let sent = s.fake.commands();
     assert_eq!(sent.len(), 1, "a favorite is added once");
     assert!(sent[0].arg("Elements").unwrap().contains("instantPlay"));
 
     s.c.set_favorite_order(vec![listed[1].id.clone()]).await.unwrap();
     let ordered = s.c.list_favorites().await.unwrap();
-    assert_eq!(titles(&ordered), ["Test & Measure", "Placeholder Radio"]);
+    assert_eq!(titles(&ordered), ["Morning", "Placeholder Radio"]);
 
     s.c.play_item(s.room(BOATHOUSE), ordered[0].id.clone(), PlayMode::Replace).await.unwrap();
-    assert_eq!(s.queue(BOATHOUSE), TRACKS);
+    assert_eq!(s.queue(BOATHOUSE), ["Track 1", "Track 2"]);
 
     s.c.remove_favorite(station.id).await.unwrap();
-    assert_eq!(titles(&s.c.list_favorites().await.unwrap()), ["Test & Measure"]);
+    assert_eq!(titles(&s.c.list_favorites().await.unwrap()), ["Morning"]);
 }
 
 #[tokio::test]
 async fn what_is_playing_can_be_made_a_favorite() {
     let s = setup().await;
+    // A file of the library is not confirmed as a favorite on real speakers.
+    let local = s.c.add_playing_to_favorites(s.room(WORKSHOP)).await;
+    assert!(matches!(local, Err(Error::InvalidInput(_))));
+    s.fake.state().primary_mut(WORKSHOP).queue[1] = apple_song(7);
     s.c.add_playing_to_favorites(s.room(WORKSHOP)).await.unwrap();
     let listed = s.c.list_favorites().await.unwrap();
-    assert_eq!(titles(&listed), ["Placeholder Radio", "Track 2"]);
+    assert_eq!(titles(&listed), ["Placeholder Radio", "Song 7"]);
 
     let nothing = s.c.add_playing_to_favorites(s.room(BOATHOUSE)).await;
     assert!(matches!(nothing, Err(Error::InvalidInput(_))));
+}
+
+/// A song of Apple Music as a queue holds it: no account, and an address that names the service.
+fn apple_song(number: u32) -> FakeEntry {
+    FakeEntry {
+        id: format!("Q:0/{number}"),
+        parent: "Q:0".to_owned(),
+        title: format!("Song {number}"),
+        class: "object.item.audioItem.musicTrack".to_owned(),
+        uri: Some(format!("x-sonos-http:song%3a{number}.mp4?sid=204&flags=8232&sn=3")),
+        ..FakeEntry::default()
+    }
+}
+
+impl Setup {
+    /// Turns shuffle on for a room's queue, as another app would.
+    fn shuffle(&self, room: &str) {
+        self.fake.state().primary_mut(room).transport.play_mode = "SHUFFLE_NOREPEAT".to_owned();
+    }
+
+    /// The song the room's queue is at.
+    fn current(&self, room: &str) -> String {
+        let state = self.fake.state();
+        let player = state.primary(room);
+        let index = usize::try_from(player.transport.track).unwrap() - 1;
+        player.queue[index].title.clone()
+    }
+}
+
+/// A queue of five songs of which the third plays, and a playlist of two more.
+async fn shuffled_queue() -> (Setup, ItemId) {
+    let s = setup().await;
+    {
+        let mut state = s.fake.state();
+        let player = state.primary_mut(WORKSHOP);
+        player.queue = (1..=5).map(apple_song).collect();
+        player.transport.track = 3;
+        let extra = |n: u32| FakeEntry {
+            id: format!("SQ:1/{n}"),
+            parent: "SQ:1".to_owned(),
+            ..apple_song(10 + n)
+        };
+        state.entries.retain(|e| e.parent != "SQ:1");
+        state.entries.extend([extra(1), extra(2)]);
+    }
+    s.shuffle(WORKSHOP);
+    (s, "SQ:1".into())
+}
+
+#[tokio::test]
+async fn play_next_in_shuffle_mode_follows_the_current_song() {
+    let (s, playlist) = shuffled_queue().await;
+    s.c.play_item(s.room(WORKSHOP), playlist, PlayMode::Next).await.unwrap();
+    let queue = s.queue(WORKSHOP);
+    assert_eq!(s.current(WORKSHOP), "Song 3");
+    let at = queue.iter().position(|title| title == "Song 3").unwrap();
+    let mut next = queue[at + 1..at + 3].to_vec();
+    next.sort();
+    assert_eq!(next, ["Song 11", "Song 12"], "{queue:?}");
+    let old: Vec<_> = queue.iter().filter(|t| !next.contains(t)).collect();
+    assert_eq!(old, ["Song 1", "Song 2", "Song 3", "Song 4", "Song 5"]);
+}
+
+#[tokio::test]
+async fn replacing_a_shuffled_queue_removes_the_old_songs_only() {
+    let (s, playlist) = shuffled_queue().await;
+    s.c.play_item(s.room(WORKSHOP), playlist, PlayMode::Replace).await.unwrap();
+    let mut queue = s.queue(WORKSHOP);
+    queue.sort();
+    assert_eq!(queue, ["Song 11", "Song 12"]);
+    assert_eq!(s.at(WORKSHOP), (1, "PLAYING"));
+}
+
+#[tokio::test]
+async fn an_addition_behind_the_radio_keeps_the_song_to_return_to() {
+    let (s, playlist) = shuffled_queue().await;
+    let station = s.favorite().await;
+    s.c.play_item(s.room(WORKSHOP), station.id, PlayMode::Replace).await.unwrap();
+    // The pretend speaker forgets the play mode with the queue; a real one can be in shuffle.
+    s.shuffle(WORKSHOP);
+    s.c.play_item(s.room(WORKSHOP), playlist, PlayMode::Add).await.unwrap();
+    s.c.switch_source(s.room(WORKSHOP), SourceChoice::Queue).await.unwrap();
+    assert_eq!(s.current(WORKSHOP), "Song 3");
+}
+
+#[tokio::test]
+async fn a_room_is_put_back_on_the_same_song_after_additions() {
+    let (s, playlist) = shuffled_queue().await;
+    s.fake.state().primary_mut(WORKSHOP).queue[2].duration = Some("0:03:00".into());
+    let before = s.c.capture_playback(s.room(WORKSHOP)).await.unwrap();
+    s.c.play_item(s.room(WORKSHOP), playlist, PlayMode::Add).await.unwrap();
+    s.fake.state().primary_mut(WORKSHOP).transport.track = 1;
+    s.c.restore_playback(before).await.unwrap();
+    assert_eq!(s.current(WORKSHOP), "Song 3");
+    assert_eq!(s.fake.state().primary(WORKSHOP).transport.seconds, 65);
+}
+
+#[tokio::test]
+async fn a_preset_without_shuffle_plays_its_playlist_in_order() {
+    let (s, playlist) = shuffled_queue().await;
+    let item = PresetItem { id: playlist, title: "Morning".into(), shuffle: false };
+    let rooms = vec![in_preset(s.room(WORKSHOP), None)];
+    let contents = PresetContents { item: Some(item), ..preset(rooms) };
+    let saved = s.c.save_preset(None, contents).await.unwrap();
+    s.c.apply_preset(saved.id).await.unwrap();
+    assert_eq!(s.queue(WORKSHOP), ["Song 11", "Song 12"]);
+    assert_eq!(s.fake.state().primary(WORKSHOP).transport.play_mode, "NORMAL");
+}
+
+#[tokio::test]
+async fn a_queue_id_still_names_its_song_under_another_address() {
+    let (s, _) = shuffled_queue().await;
+    let second = s.queue_page(WORKSHOP).await.items[1].clone();
+    s.fake.state().primary_mut(WORKSHOP).queue[1].uri =
+        Some("x-sonosapi-hls-static:song%3a2?sid=204&flags=8232&sn=3".into());
+    s.c.play_item(s.room(BOATHOUSE), second.id, PlayMode::Replace).await.unwrap();
+    assert_eq!(s.queue(BOATHOUSE), ["Song 2"]);
+}
+
+#[tokio::test]
+async fn a_jump_in_a_changed_queue_is_refused() {
+    let (s, playlist) = shuffled_queue().await;
+    let read = s.queue_page(WORKSHOP).await.update_id;
+    s.c.play_item(s.room(WORKSHOP), playlist, PlayMode::Add).await.unwrap();
+    let jumped = s.c.play_queue_position(s.room(WORKSHOP), 0, Some(read)).await;
+    assert_eq!(jumped, Err(Error::ListChanged));
+}
+
+#[tokio::test]
+async fn saving_the_queue_says_how_many_songs_were_left_out() {
+    let s = setup().await;
+    s.fake.state().save_drops = 1;
+    let saved = s.c.save_queue_as_playlist(s.room(WORKSHOP), "Kept".into()).await.unwrap();
+    assert_eq!((saved.queued, saved.saved), (4, Some(3)));
+    // Nothing relied on the playlist: the queue has every song.
+    assert_eq!(s.queue(WORKSHOP), TRACKS);
+}
+
+/// The metadata that real speakers accepted for a song of Apple Music.
+#[tokio::test]
+async fn a_song_of_apple_music_becomes_a_favorite_with_its_account() {
+    let (s, _) = shuffled_queue().await;
+    let second = s.queue_page(WORKSHOP).await.items[1].clone();
+    assert!(second.favoritable);
+    s.c.add_favorite(second.id).await.unwrap();
+    let elements = s.fake.commands()[0].arg("Elements").unwrap().to_owned();
+    assert!(elements.contains("item id=&quot;10032020song%3a2&quot;"), "{elements}");
+    assert!(elements.contains("SA_RINCON52231_X_#Svc52231-0-Token"), "{elements}");
+    let favorite = s.c.list_favorites().await.unwrap().remove(1);
+    assert_eq!((favorite.title.as_str(), favorite.kind), ("Song 2", ItemKind::Track));
+    s.c.play_item(s.room(BOATHOUSE), favorite.id, PlayMode::Replace).await.unwrap();
+    assert_eq!(s.queue(BOATHOUSE).len(), 1);
+}
+
+#[tokio::test]
+async fn a_favorite_the_speakers_list_late_is_shown_at_once_and_added_once() {
+    let s = setup().await;
+    s.fake.state().favorite_lag = 1000;
+    let added = s.c.add_favorite("SQ:1".into()).await;
+    assert_eq!(added, Err(Error::FavoritesNotUpdated));
+    let listed = s.c.list_favorites().await.unwrap();
+    assert_eq!(titles(&listed), ["Placeholder Radio", "Morning"]);
+    let again = s.c.add_favorite("SQ:1".into()).await;
+    assert_eq!(again, Err(Error::FavoritesNotUpdated));
+    let creates = s.fake.commands().iter().filter(|r| r.action == "CreateObject").count();
+    assert_eq!(creates, 1);
+    s.c.play_item(s.room(BOATHOUSE), listed[1].id.clone(), PlayMode::Replace).await.unwrap();
+
+    let removed = s.c.remove_favorite("FV:2/1".into()).await;
+    assert_eq!(removed, Err(Error::FavoritesNotUpdated));
+    assert_eq!(titles(&s.c.list_favorites().await.unwrap()), ["Morning"]);
+}
+
+#[tokio::test]
+async fn a_favorite_change_is_waited_for() {
+    let s = setup().await;
+    s.fake.state().favorite_lag = 5;
+    s.c.add_favorite("SQ:1".into()).await.unwrap();
+    assert!(s.fake.state().unlisted.is_empty(), "it returned before the speakers listed it");
+    s.c.remove_favorite("FV:2/1".into()).await.unwrap();
+    assert!(s.fake.state().unlisted.is_empty());
+    assert_eq!(titles(&s.c.list_favorites().await.unwrap()), ["Morning"]);
 }
 
 #[tokio::test]
@@ -832,9 +1026,13 @@ async fn a_track_heard_without_its_account_is_replayed_with_one() {
     let s = setup().await;
     s.fake.state().primary_mut(WORKSHOP).queue[1].uri =
         Some("x-sonos-spotify:spotify%3atrack%3a1?sid=9&sn=1".into());
-    s.c.add_playing_to_favorites(s.room(WORKSHOP)).await.unwrap();
-    let elements = s.fake.commands().remove(0).arg("Elements").unwrap().to_owned();
-    assert!(elements.contains("SA_RINCON2311_X_#Svc2311-0-Token"), "{elements}");
+    s.c.play(s.room(WORKSHOP)).await.unwrap();
+    s.c.maintain(&s.c.get_system().await.unwrap()).await.unwrap();
+    let heard = s.c.list_recently_played().await.unwrap().remove(0).item;
+    s.fake.forget_requests();
+    s.c.play_item(s.room(BOATHOUSE), heard.id, PlayMode::Replace).await.unwrap();
+    let metadata = s.fake.commands()[0].arg("EnqueuedURIMetaData").unwrap().to_owned();
+    assert!(metadata.contains("SA_RINCON2311_X_#Svc2311-0-Token"), "{metadata}");
 }
 
 #[tokio::test]

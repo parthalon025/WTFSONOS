@@ -396,13 +396,22 @@ async fn music_is_browsed_played_and_queued() {
         arguments["target"] = json!(WORKSHOP);
         arguments
     };
-    s.ok("edit_queue", edit(json!({"action": "remove", "start": 2, "count": 2}))).await;
+    // By position alone, another song could be hit.
+    let blind = s.fails("edit_queue", edit(json!({"action": "remove", "start": 2}))).await;
+    assert!(blind.contains("item_ids or update_id"), "{blind}");
+    let named = [&queue["tracks"][1]["id"], &queue["tracks"][2]["id"]];
+    s.ok("edit_queue", edit(json!({"action": "remove", "item_ids": named}))).await;
     assert_eq!(titles(), ["Track 1", "Track 4"]);
     // The queue the assistant read is gone, so its update id is refused.
     let stale = json!({"action": "remove", "start": 1, "update_id": queue["updateId"]});
     let error = s.fails("edit_queue", edit(stale)).await;
     assert!(error.contains("changed"), "{error}");
-    s.ok("edit_queue", edit(json!({"action": "reorder", "start": 2, "insert_before": 1}))).await;
+    let error = s.fails("edit_queue", edit(json!({"action": "remove", "item_ids": named}))).await;
+    assert!(error.contains("changed"), "{error}");
+    let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
+    let last = [&queue["tracks"][1]["id"]];
+    let reorder = json!({"action": "reorder", "item_ids": last, "insert_before": 1});
+    s.ok("edit_queue", edit(reorder)).await;
     assert_eq!(titles(), ["Track 4", "Track 1"]);
     s.ok("edit_queue", edit(json!({"action": "jump_to", "start": 2}))).await;
     assert_eq!(s.fake.state().primary(WORKSHOP).transport.track, 2);
@@ -421,12 +430,34 @@ async fn music_is_browsed_played_and_queued() {
     s.ok("manage_playlists", kept(json!(playlist))).await;
     // Not confirmed on real speakers yet.
     let error = s.fails("manage_playlists", kept(json!(album))).await;
-    assert!(error.contains("Only a Sonos playlist"), "{error}");
+    assert!(error.contains("Only Sonos playlists and songs from Apple Music"), "{error}");
     s.fails("manage_playlists", json!({"action": "add_favorite"})).await;
     let favorites = s.ok("browse_music", json!({"source": "favorites"})).await;
     let titles: Vec<_> =
         favorites["items"].as_array().unwrap().iter().map(|i| &i["title"]).collect();
     assert_eq!(titles, ["Placeholder Radio", "Morning"]);
+}
+
+#[tokio::test]
+async fn a_shuffled_queue_is_not_edited_by_an_old_reading_and_a_short_save_is_told() {
+    let s = setup().await;
+    s.fake.state().primary_mut(WORKSHOP).transport.play_mode = "SHUFFLE".to_owned();
+    s.fake.state().save_drops = 1;
+    let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
+    let last = [&queue["tracks"][3]["id"]];
+    let tracks = json!({"source": "library", "container_id": "A:TRACKS"});
+    let added = s.ok("browse_music", tracks).await["items"][0]["id"].clone();
+    s.ok("play_item", json!({"target": WORKSHOP, "item_id": added, "mode": "add"})).await;
+    s.sent();
+    let remove = json!({"target": WORKSHOP, "action": "remove", "item_ids": last});
+    let error = s.fails("edit_queue", remove).await;
+    assert!(error.contains("changed"), "{error}");
+    s.assert_nothing_sent();
+
+    let save = json!({"target": WORKSHOP, "action": "save_as_playlist", "title": "Kept"});
+    let saved = s.ok("edit_queue", save).await;
+    let told = saved["done"].as_str().unwrap();
+    assert!(told.contains("1 of 5 songs were left out"), "{told}");
 }
 
 #[tokio::test]
@@ -446,8 +477,16 @@ async fn playlists_and_alarms_are_managed() {
     s.ok("manage_playlists", reorder).await;
     assert!(s.sent()[0].contains("TrackList=1 NewPositionList=0"));
     s.ok("manage_playlists", json!({"action": "rename", "playlist_id": id, "title": "Late"})).await;
-    let track = json!({"type": "playlist_track", "id": id, "position": 2});
-    s.ok("delete_saved_item", track).await;
+    let blind = json!({"type": "playlist_track", "id": id, "position": 2});
+    s.fails("delete_saved_item", blind).await;
+    let opened = json!({"source": "playlists", "container_id": id});
+    let second = s.ok("browse_music", opened).await["items"][1]["id"].clone();
+    let wrong = json!({"type": "playlist_track", "id": id, "item_id": second, "position": 1});
+    s.fails("delete_saved_item", wrong).await;
+    let track = json!({"type": "playlist_track", "id": id, "item_id": second});
+    s.ok("delete_saved_item", track.clone()).await;
+    let gone = s.fails("delete_saved_item", track).await;
+    assert!(gone.contains("changed"), "{gone}");
     let opened = json!({"source": "playlists", "container_id": id});
     assert_eq!(s.ok("browse_music", opened).await["total"], 1);
     assert_eq!(

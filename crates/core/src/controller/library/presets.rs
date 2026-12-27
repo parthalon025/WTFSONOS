@@ -162,6 +162,11 @@ pub async fn apply_preset(c: &SonosController, id: PresetId) -> Result<()> {
         }
     }
     if let Some((what, shuffle)) = content {
+        // Added while shuffle is on, the music would be scattered, and turning it off afterwards
+        // does not put it back in order.
+        if !what.is_stream() {
+            queue::unshuffle(c, &lead).await?;
+        }
         queue::play(c, &lead, &what, PlayMode::Replace).await?;
         // A stream has no order to shuffle.
         if !what.is_stream() {

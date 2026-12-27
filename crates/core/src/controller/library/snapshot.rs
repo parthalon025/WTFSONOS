@@ -47,6 +47,7 @@ pub async fn capture_playback(c: &SonosController, room: RoomId) -> Result<Playb
         uri: String::new(),
         uri_metadata: String::new(),
         track: None,
+        track_uri: None,
         position_seconds: None,
         coordinator: coordinator.clone(),
         room,
@@ -66,6 +67,7 @@ pub async fn capture_playback(c: &SonosController, room: RoomId) -> Result<Playb
         _ => PlaybackState::Stopped,
     };
     snapshot.track = (media.uri == queue::queue_uri(&coordinator)).then_some(position.track);
+    snapshot.track_uri = snapshot.track.map(|_| position.uri);
     snapshot.position_seconds = position.seconds.filter(|&s| s > 0);
     (snapshot.uri, snapshot.uri_metadata) = (media.uri, media.metadata);
     Ok(snapshot)
@@ -121,9 +123,16 @@ async fn restore_source(c: &SonosController, snapshot: &PlaybackSnapshot) -> Res
     let chosen = queue::set_source(c, to, &uri, &snapshot.uri_metadata).await;
     or_queue(c, room, chosen).await?;
     // Only a queue has places to go back to: a stream carries on from now.
-    if let Some(track) = snapshot.track {
+    if let Some(saved) = snapshot.track {
+        // Songs may have been added since, and in shuffle mode anywhere.
+        let found = match &snapshot.track_uri {
+            Some(uri) => queue::place_of(c, room, uri, saved).await.unwrap_or(Some(saved)),
+            None => Some(saved),
+        };
+        let track = found.unwrap_or(saved);
         ignore_bad_position(queue::seek(c, to, "TRACK_NR", &track.to_string()).await)?;
-        if let Some(seconds) = snapshot.position_seconds {
+        // A place inside a song means nothing in another one.
+        if let Some(seconds) = snapshot.position_seconds.filter(|_| found.is_some()) {
             let time = didl::format_time(seconds);
             ignore_bad_position(queue::seek(c, to, "REL_TIME", &time).await)?;
         }

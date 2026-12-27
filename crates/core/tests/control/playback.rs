@@ -85,6 +85,7 @@ async fn sound_sent_by_this_pc_is_recognised() {
                 uri: String::new(),
                 uri_metadata: String::new(),
                 track: None,
+                track_uri: None,
                 position_seconds: None,
                 volume: 20,
                 muted: false,

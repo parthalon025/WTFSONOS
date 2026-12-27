@@ -185,6 +185,7 @@ pub(crate) fn queue_of(now: PlaybackSnapshot) -> PlaybackSnapshot {
         uri: String::new(),
         uri_metadata: String::new(),
         track: None,
+        track_uri: None,
         position_seconds: None,
         ..now
     }

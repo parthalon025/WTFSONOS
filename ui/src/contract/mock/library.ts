@@ -99,6 +99,7 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
       ...Object.values(library).flat(),
       ...[...contents.values()].flat(),
       ...played.map((entry) => entry.item),
+      ...[...h.queues.values()].flat(),
     ].find((entry) => entry.id === id) ?? notFound();
 
   const playlist = (id: string) => contents.get(id) ?? notFound();
@@ -156,7 +157,8 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
   return {
     get_queue: ({ room, offset, limit }) => page(h.queue(room), offset, limit, h.updateId),
     play_item: ({ room, item, mode }) => play(room, find(item), mode),
-    play_queue_position: ({ room, index }) => {
+    play_queue_position: ({ room, index, updateId }) => {
+      if (updateId !== null) checkUpdateId(updateId);
       h.playFromQueue(room, index);
       return h.changed();
     },
@@ -178,7 +180,10 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
       h.changed();
       return h.contentChanged('queue', room);
     },
-    save_queue_as_playlist: ({ room, title }) => newPlaylist(title, [...h.queue(room)]),
+    save_queue_as_playlist: ({ room, title }) => {
+      const songs = [...h.queue(room)];
+      return { playlist: newPlaylist(title, songs), queued: songs.length, saved: songs.length };
+    },
 
     list_playlists: () => [...playlists],
     get_playlist: ({ playlist: id, offset, limit }) => page(playlist(id), offset, limit, h.updateId),
@@ -215,7 +220,7 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
 
     list_favorites: () => [...favorites],
     add_favorite: ({ item }) => {
-      favorites = [...favorites, { ...find(item), id: h.newId('FV:2/') }];
+      favorites = [...favorites, { ...find(item), id: h.newId('FV:2/'), favoritable: false }];
       return h.contentChanged('favorites');
     },
     add_playing_to_favorites: ({ room }) => {

@@ -3,7 +3,7 @@
 //! An id only ever names something that is already in a list on a speaker, or in the history. It
 //! never carries an address, so a made-up id cannot make a speaker play a chosen URL.
 
-use super::{alarms, history};
+use super::{alarms, favorites, history};
 use crate::{
     controller::{SonosController, control::art::art_id},
     didl::{self, DidlObject},
@@ -132,6 +132,30 @@ pub(super) fn kind_of(class: &str) -> ItemKind {
     }
 }
 
+/// The service type of Apple Music, whose songs are the streaming tracks confirmed as favorites.
+pub(super) const APPLE_MUSIC: u32 = 52231;
+
+/// What a track is, however the speaker reaches it: a speaker can change `x-sonos-http:` to
+/// `x-sonosapi-hls-static:`, and the ending and the query with it. For a track of a music service it
+/// is the id inside the address. Other addresses stand for themselves.
+pub(super) fn song(uri: &str) -> String {
+    let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+    if !query.split('&').any(|pair| pair.starts_with("sid=")) && !path.starts_with("song%3a") {
+        return uri.to_owned();
+    }
+    let id = path.split_once(':').map_or(path, |(_, id)| id);
+    let endings = [".mp4", ".mp3", ".flac", ".ogg", ".unknown"];
+    let id = endings.iter().find_map(|ending| id.strip_suffix(ending)).unwrap_or(id);
+    id.replace("%3A", "%3a")
+}
+
+/// The id of an Apple Music song inside its address, which is all a favorite of it needs.
+pub(super) fn apple_song(uri: &str) -> Option<String> {
+    let id = song(uri);
+    let apple = didl::account_for(uri) == Some(didl::service_account(APPLE_MUSIC));
+    (apple && id.starts_with("song%3a")).then_some(id)
+}
+
 /// An object as a list row. The caller decides `playable` and `container` where they differ.
 pub(super) fn item(object: &DidlObject, id: String) -> Item {
     Item {
@@ -144,16 +168,18 @@ pub(super) fn item(object: &DidlObject, id: String) -> Item {
         duration_seconds: object.resource.as_ref().and_then(|r| r.duration_seconds),
         playable: !uri_of(object).is_empty(),
         container: false,
+        // Albums and radio stations are not confirmed as favorites on real speakers.
+        favoritable: is_playlist(&object.id) || apple_song(uri_of(object)).is_some(),
     }
 }
 
 /// The id of a row in a list whose entries have no lasting id of their own: the queue (`q`, by
 /// room) and saved playlists (`p`, by playlist). The fingerprint notices when the list changed.
 pub(super) fn position_id(prefix: &str, list: &str, index: u32, object: &DidlObject) -> String {
-    format!("{prefix}:{list}:{index}:{}", fingerprint(uri_of(object)))
+    format!("{prefix}:{list}:{index}:{}", fingerprint(&song(uri_of(object))))
 }
 
-fn uri_of(object: &DidlObject) -> &str {
+pub(super) fn uri_of(object: &DidlObject) -> &str {
     object.resource.as_ref().map_or("", |r| r.uri.as_str())
 }
 
@@ -247,7 +273,7 @@ pub(super) async fn resolve(
     } else if let Some(alarm) = id.strip_prefix("a:") {
         alarms::sound_of(c, alarm).await
     } else if id.starts_with("FV:2/") {
-        favorite(&find(c, "FV:2", id).await?)
+        favorite(&favorites::find(c, id).await?)
             .1
             .ok_or_else(|| Error::InvalidInput("This favorite cannot be played from here.".into()))
     } else if is_playlist(id) {
@@ -299,7 +325,7 @@ async fn listed(
 ) -> Result<DidlObject> {
     let page = browse(c, to, list, index, 1).await?;
     let found = page.objects.into_iter().next();
-    found.filter(|o| fingerprint(uri_of(o)) == print).ok_or(Error::ItemNotFound)
+    found.filter(|o| fingerprint(&song(uri_of(o))) == print).ok_or(Error::ItemNotFound)
 }
 
 /// A name the user typed.
