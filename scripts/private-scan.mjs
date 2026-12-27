@@ -39,6 +39,12 @@ const RULES = [
   },
 ];
 
+/** Lists what commits added. A merge shows what is in none of its parents, and git leaves it out unless asked. */
+export const PATCHES = [
+  ...['log', '-p', '--diff-merges=dense-combined', '--format=commit %h', '--unified=0'],
+  ...['--no-color', '--no-ext-diff', '--no-textconv'],
+];
+
 /** Returns `{ line, name }` for each finding. The private text itself is never printed. */
 export function scan(text, words = []) {
   const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -52,16 +58,26 @@ export function scan(text, words = []) {
   );
 }
 
-/** The added lines of `git log -p`, each with its commit and file. */
+/**
+ * The added lines of `git log -p`, each with its commit and file. The patch of a merge has one column
+ * of signs for each parent, and a hunk of it starts with one `@` more than it has columns.
+ */
 export function scanPatch(patch, words = []) {
   let commit = '';
   let file = '';
+  let columns = 0; // 0 outside a hunk, where `+++` names a file and is not an added line.
   const findings = [];
   for (const line of patch.split('\n')) {
-    if (line.startsWith('commit ')) commit = line.slice(7);
-    else if (line.startsWith('+++ ')) file = line.slice(4).replace(/^b\//, '');
-    else if (line.startsWith('+')) {
-      findings.push(...scan(line.slice(1), words).map(({ name }) => ({ where: `commit ${commit}, ${file}`, name })));
+    const hunk = /^@@+(?= )/.exec(line);
+    if (hunk) columns = hunk[0].length - 1;
+    else if (/^(commit|diff) /.test(line)) {
+      columns = 0;
+      if (line.startsWith('commit ')) commit = line.slice(7);
+    } else if (columns === 0) {
+      if (line.startsWith('+++ ')) file = line.slice(4).replace(/^b\//, '');
+    } else if (line.slice(0, columns).includes('+')) {
+      const added = scan(line.slice(columns), words);
+      findings.push(...added.map(({ name }) => ({ where: `commit ${commit}, ${file}`, name })));
     }
   }
   return findings;
@@ -89,8 +105,7 @@ function main() {
   }
 
   // What a commit added stays public even when a later one took it out again.
-  const options = ['--format=commit %h', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv'];
-  const added = git('log', '-p', ...options, 'HEAD', '--not', '--remotes');
+  const added = git(...PATCHES, 'HEAD', '--not', '--remotes');
   findings.push(...scanPatch(added, words));
 
   for (const { where, name } of findings) console.error(`${where}: ${name}`);
