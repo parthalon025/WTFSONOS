@@ -97,7 +97,7 @@ Nothing else, unless you click a link or connect an assistant. The installer dow
 
 ## Remove everything
 
-Open Windows **Settings, Apps, Installed apps**, and uninstall WTFSONOS. It asks one question: choose **Remove everything**. **Keep my settings** leaves your settings, presets, history and the interface's cache for a later install, and **Stay together** changes nothing. If Windows Firewall has rules for the app, it also offers to remove those, which needs an administrator.
+Open Windows **Settings, Apps, Installed apps**, and uninstall WTFSONOS. It asks one question: choose **Remove everything**. **Keep my settings** leaves your settings, presets, history and the interface's cache for a later install: the app then says **Back together**, with everything as it was except connected assistants, which you connect again. **Stay together** changes nothing. If Windows Firewall has rules for the app, it also offers to remove those, which needs an administrator.
 
 Removing everything takes away the program and its shortcuts, your settings and cache, the startup entry, the notification and tray icon entries, and the entries in AI clients. A renamed Windows output gets its own name back, a changed default output is restored, and a speaker playing PC sound goes back to what it played before, without starting it.
 

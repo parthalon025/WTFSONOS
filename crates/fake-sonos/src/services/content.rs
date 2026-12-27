@@ -173,6 +173,21 @@ fn create(h: &mut Household, r: &Request) -> Answer {
         let node = document.descendants().find(|n| n.tag_name().name() == name)?;
         node.text().map(str::to_owned)
     };
+    // A favorite, in the shape that real speakers accepted.
+    if container == "FV:2" {
+        let item = document.root_element().first_element_child().ok_or(INVALID_ARGS)?;
+        let attribute = |name: &str| item.attribute(name);
+        let shaped = item.tag_name().name() == "item"
+            && attribute("parentID") == Some("FV:2")
+            && attribute("restricted") == Some("false")
+            && text("type").as_deref() == Some("instantPlay")
+            && text("ordinal").is_some()
+            && text("description").is_some()
+            && text("resMD").is_some_and(|inner| inner.contains("<item "));
+        if !shaped {
+            return Err(INVALID_ARGS);
+        }
+    }
     let entry = Entry {
         id: format!("{container}/{}", h.new_id()),
         parent: container,
@@ -180,6 +195,7 @@ fn create(h: &mut Household, r: &Request) -> Answer {
         class: text("class").ok_or(INVALID_ARGS)?,
         uri: Some(text("res").ok_or(INVALID_ARGS)?),
         metadata: text("resMD"),
+        description: text("description"),
         ..Entry::default()
     };
     let answer = vec![("ObjectID", entry.id.clone()), ("Result", didl(&[&entry]))];

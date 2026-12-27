@@ -46,9 +46,9 @@ The program has four start modes, chosen in `src-tauri/src/lib.rs` before any wi
 
 | File | Does |
 |---|---|
-| `app.rs`, `state.rs` | Starts the tray app and holds what every command shares |
+| `app.rs`, `state.rs` | Starts the tray app and holds what every command shares. Every end of the app, Windows signing out included, first releases the speaker that plays PC sound |
 | `speaker_commands.rs`, `app_commands/` | The Tauri commands, and which events follow them |
-| `poller.rs` | Reads the speakers every second while a window is open, every 5 seconds otherwise |
+| `poller.rs` | Reads the speakers every second while a window is open, every 5 seconds otherwise. Also notices lists changed elsewhere and a new text size |
 | `window.rs`, `placement.rs` | The three windows, and where the flyout goes |
 | `tray.rs`, `playing.rs` | The icon, its menu and its tooltip; which group they are about |
 | `actions.rs`, `media.rs` | Hotkeys, media keys and the Windows media panel. A failure opens the flyout and says why |
@@ -134,14 +134,14 @@ Names are constants in `events.rs`. The shell sends them.
 |---|---|
 | `system-changed` | The poller read a different `System` |
 | `connection-changed` | The speakers stopped answering (a report) or answer again (null) |
-| `content-changed` | A command changed a list |
+| `content-changed` | A command changed a list, or one was found changed elsewhere |
 | `settings-changed` | A setting was saved |
 | `pc-audio-changed` | `LocalPcAudio::changes` fired |
 | `action-failed` | A hotkey, media key or tray command failed (a report) |
 | `update-changed` | A new version was found, or something happened to it |
 | `navigate` | The tray menu asked for a page. Sent to the full window only. |
 
-The poller calls `get_system`, sends the event if it differs, then calls `Controller::maintain`, which holds locked volumes and records history. It reads again right after every command that changes a speaker, and drops a read that overlapped one, so that a button never jumps back. A new command that changes a list needs a line in `lists_changed_by` in `speaker_commands.rs`.
+The poller calls `get_system`, sends the event if it differs, then calls `Controller::maintain`, which holds locked volumes and records history. While a window is open it also reads the lists every 5 seconds and sends `content-changed` for those that differ: a phone or an assistant changes them without a command of ours. It reads again right after every command that changes a speaker, and drops a read that overlapped one, so that a button never jumps back. A new command that changes a list needs a line in `lists_changed_by` in `speaker_commands.rs`.
 
 Hotkeys, media keys, the tray menu and the tooltip are about one group: the default room's, or else one that plays, or else the first visible room's.
 
@@ -181,10 +181,11 @@ If the PC loses power between steps 2 and 4, nobody goes back. Running an instal
 
 ### Waiting for a test on real speakers
 
-These calls are written but offered nowhere, because no real speaker has confirmed them yet:
+This call is written but offered nowhere, because no real speaker has confirmed it yet:
 
-- **Creating a favorite** (`CreateObject` on `FV:2`): `add_favorite` and `add_playing_to_favorites`. When it is confirmed, add the button to `ItemList.tsx` and `playing.tsx` and the action to `manage_playlists`.
 - **A clip of our own through the clip service** (`clipType` `CUSTOM`). Spoken text is therefore played the other way, with the music put back afterwards. The built-in chime does use the service.
+
+Creating a favorite is offered. It is confirmed for one that points at a saved playlist, not yet for a streaming track or a radio station.
 
 ## Lanes and file ownership
 
@@ -221,7 +222,9 @@ Put new tests in a new file for your lane, for example `crates/core/tests/playba
 | `acceptance.mjs`, `snapshot.ps1` | Compares Windows before an install and after the uninstall, and before and after an update. `pack` makes a folder that runs `cases.mjs` on a clean PC |
 | `cases.mjs` | Every kind of install and uninstall in the specification, with the real installer and without a person |
 
-Our pages come before those of Tauri's template and end the program themselves, so the template's never show. With `/P`, which the updater uses, only the progress page shows; with `/S`, nothing does. An installed program is replaced in `NSIS_HOOK_PREINSTALL`: the template's own copy then finds the same file and skips it.
+Our pages come before those of Tauri's template and end the program themselves, so the template's never show. With `/P` only the progress page shows; with `/S`, which `trial.rs` uses for updates, nothing does. An installed program is replaced in `NSIS_HOOK_PREINSTALL`: the template's own copy then finds the same file and skips it.
+
+`cleanup.rs` also sets `came_back` in the settings. They are deleted next unless the person keeps them, and then the app says "Back together" the next time it is installed. The installer has no page for that, so that it is said once, and after a silent install too.
 
 `cleanup.rs` undoes what the app changes outside its own folders. **A new change to Windows needs its undo there, and in `acceptance.mjs` if that does not record it yet.**
 
@@ -234,7 +237,7 @@ Our pages come before those of Tauri's template and end the program themselves, 
 - `fake.break_room(room, Fault::…)` and `fake.heal(room)` switch faults: offline, UPnP off, slow, hangs up, garbage, or a chosen UPnP error.
 - `fake.move_room(room)` changes a speaker's address.
 
-The fake does not use the core, so it cannot repeat the core's mistakes. Where hardware behaviour is not confirmed, the fake is a guess: the error for an outdated `UpdateID` (804 here), playlist rename and favorite creation.
+The fake does not use the core, so it cannot repeat the core's mistakes. Where hardware behaviour is not confirmed, the fake is a guess, such as the error for an outdated `UpdateID` (804 here).
 
 **Real speakers are out of reach.** `.cargo/config.toml` sets `WTFSONOS_LOOPBACK_ONLY=1` for everything cargo starts, and the SOAP client then refuses any address outside 127.0.0.1. Never set it to 0 in a test.
 
@@ -256,6 +259,8 @@ node scripts/check.mjs --update-bindings  rewrite bindings.ts
 | repo | private-data scan, its tests, the tests of the release manifest and of the acceptance comparison, and the tests of the installer: they open its preview for about a minute, and are skipped until `build.mjs` has fetched NSIS once |
 
 Use the script rather than plain `cargo` in Git Bash: Git's own `link` program hides the one Rust needs, and the script works around it. In PowerShell plain `cargo` works. Set `CARGO_TARGET_DIR` to a folder of your own when several lanes build at once.
+
+CI also builds and tests the core, the fake and the MCP crates on Linux. `pc-audio` compiles there with `elsewhere.rs` in place of its Windows parts.
 
 The token lint rejects raw colours, sizes and durations outside `ui/src/styles/tokens.css`. The private-data scan rejects addresses, speaker ids, hardware addresses, e-mail addresses and Windows user names, in files, and in the messages and contents of unpushed commits. It cannot know room names: list those in a file outside git and point `WTFSONOS_PRIVATE_WORDS` at it.
 

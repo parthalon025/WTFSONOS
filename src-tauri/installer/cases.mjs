@@ -66,15 +66,12 @@ export async function runCases(setup, pc, { oldSetup, only } = {}) {
   const version = () => readFileSync(program).toString('base64');
 
   /** Installs with the one button, and waits until the app has opened by itself. */
-  async function install(title = 'Install WTFSONOS', { opens = true } = {}) {
+  async function install(title = 'Install WTFSONOS') {
     const before = running();
     const run = start(setup);
     look(run.pid, { title, press: title });
-    if (opens) {
-      expect((await run.ended) === 0, 'The installer did not end well.');
-      await until(() => running().some((pid) => !before.includes(pid)), 'the app did not open by itself');
-    }
-    return run;
+    expect((await run.ended) === 0, 'The installer did not end well.');
+    await until(() => running().some((pid) => !before.includes(pid)), 'the app did not open by itself');
   }
 
   /** The uninstaller goes on as a copy of itself, so the first process says nothing. */
@@ -241,22 +238,16 @@ export async function runCases(setup, pc, { oldSetup, only } = {}) {
     'kept settings survive the uninstall and bring the two back together': async () => {
       await install();
       use();
-      const kept = readFileSync(settings, 'utf8');
+      // Only a person who got past the first steps comes back to something.
+      writeFileSync(settings, JSON.stringify({ version: 1, welcomed: true, startAtSignIn: true, volumeStep: 7 }));
       await uninstall(PROGRAM);
       const others = compare(baseline, pc.snapshot()).filter(({ item }) => !pc.isKept(item));
       expect(others.length === 0, `Also left: ${others.map(({ item }) => item).join(', ')}`);
-      expect(readFileSync(settings, 'utf8') === kept, 'The settings changed.');
-      const before = running();
-      const run = await install('Install WTFSONOS', { opens: false });
-      await until(() => {
-        try {
-          return look(run.pid, { title: 'Back together', press: 'Open WTFSONOS' });
-        } catch {
-          return false;
-        }
-      }, 'the installer did not say "Back together"');
-      await run.ended;
-      await until(() => running().length > before.length, 'the app did not open');
+      const { welcomed, startAtSignIn, volumeStep, cameBack } = JSON.parse(readFileSync(settings, 'utf8'));
+      expect(welcomed && startAtSignIn && volumeStep === 7, 'The settings changed.');
+      expect(cameBack, 'The app will not say "Back together".');
+      await install();
+      await until(() => readValue(pc.runKey, 'WTFSONOS'), 'the app does not start at sign-in again');
       await uninstall(EVERYTHING);
       return [];
     },

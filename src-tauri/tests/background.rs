@@ -4,13 +4,19 @@
 
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::{TestApp, start};
-use tauri::http::{Method, Request, StatusCode};
+use tauri::{
+    RunEvent,
+    http::{Method, Request, StatusCode},
+};
 use wtfsonos_app::{app, art};
-use wtfsonos_core::types::{Hotkey, HotkeyAction, Settings};
+use wtfsonos_core::{
+    store::Presets,
+    types::{Hotkey, HotkeyAction, Preset, PresetContents, Settings},
+};
 use wtfsonos_fake::{Fault, rooms::*};
 
 fn playing(system: &Value, room: &str) -> bool {
@@ -194,4 +200,90 @@ async fn art_comes_from_known_speakers_and_nowhere_else() {
     }
     let (status, _) = fetch_art(&app, Method::POST, known).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_coming_back_start_at_sign_in_is_set_again() {
+    let app = start().await;
+    app.store
+        .update::<Settings>(|settings| {
+            (settings.start_at_sign_in, settings.came_back) = (true, true);
+            Ok(())
+        })
+        .unwrap();
+    app::restore_windows_settings(app.handle()).await;
+
+    assert!(app.desktop.take_calls().contains(&"sign-in true".to_owned()));
+    assert!(app.store.read::<Settings>().unwrap().start_at_sign_in);
+    // The screen clears it, and then Windows is right again.
+    let settings = app.change("cameBack", json!(false)).unwrap();
+    assert_eq!(settings["cameBack"], false);
+    app::restore_windows_settings(app.handle()).await;
+    assert!(!app.store.read::<Settings>().unwrap().start_at_sign_in);
+}
+
+/// Windows signing out ends the app without its Quit command.
+#[tokio::test(flavor = "multi_thread")]
+async fn pc_sound_stops_when_windows_ends_the_app() {
+    let app = start().await;
+    let room = app.fake.room(BOATHOUSE);
+    app.invoke("send_pc_sound", json!({ "room": room, "onlyThisRoom": false })).unwrap();
+
+    let handle = app.handle().clone();
+    // As the event loop does: from a thread of its own, outside any runtime.
+    std::thread::spawn(move || app::on_run_event(&handle, RunEvent::Exit)).join().unwrap();
+    assert_eq!(app.invoke("get_pc_audio", json!({})).unwrap()["state"]["kind"], "off");
+}
+
+/// A phone or an assistant changes a list: no command of ours says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_changed_elsewhere_reach_the_windows() {
+    let app = start().await;
+    let changes = app.events("content-changed");
+    app::start_background(app.handle());
+    // The first look only notes what is there. It ends with the queue of each of the six groups.
+    let queues_read = || {
+        let asked = app.fake.requests();
+        asked.iter().filter(|r| r.arg("ObjectID") == Some("Q:0")).count()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while queues_read() < 6 {
+        assert!(Instant::now() < deadline, "the lists were never read");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(changes.all_so_far().iter().all(|c| c["area"] == "history"));
+
+    let workshop = app.fake.room(WORKSHOP);
+    {
+        let mut state = app.fake.state();
+        let player = state.primary_mut(WORKSHOP);
+        player.queue.pop();
+        player.queue_update_id += 1;
+        state.entries.retain(|entry| entry.parent != "FV:2");
+    }
+    app.store
+        .update::<Presets>(|presets| {
+            presets.presets.push(Preset {
+                id: "preset-1".into(),
+                contents: PresetContents { name: "Evening".into(), rooms: Vec::new(), item: None },
+            });
+            Ok(())
+        })
+        .unwrap();
+
+    let mut told = Vec::new();
+    while told.len() < 3 {
+        let change = changes.next(|c| c["area"] != "history");
+        told.push((change["area"].as_str().unwrap().to_owned(), change["room"].clone()));
+    }
+    told.sort_by(|a, b| a.0.cmp(&b.0));
+    let none = Value::Null;
+    assert_eq!(
+        told,
+        [
+            ("favorites".into(), none.clone()),
+            ("presets".into(), none),
+            ("queue".into(), json!(workshop)),
+        ]
+    );
 }

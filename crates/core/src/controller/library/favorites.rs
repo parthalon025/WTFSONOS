@@ -8,7 +8,7 @@ use crate::{
     error::{Error, Result},
     household::To,
     soap::Service,
-    types::{Item, ItemId, RoomId, Settings},
+    types::{Item, ItemId, ItemKind, RoomId, Settings},
 };
 
 const LIST: &str = "FV:2";
@@ -31,35 +31,56 @@ fn row(object: &DidlObject) -> Item {
     }
 }
 
-/// Not yet confirmed on real speakers, so neither the interface nor the assistants offer it: see
-/// "Waiting for a test on real speakers" in docs/ARCHITECTURE.md. A favorite that is already there
-/// is not added twice.
+/// Confirmed on real speakers for a saved playlist. A favorite that is already there is not added
+/// twice.
 async fn create(c: &SonosController, what: Playable) -> Result<()> {
     let listed = items::browse_all(c, LIST).await?;
     if listed.iter().any(|o| o.resource.as_ref().is_some_and(|r| r.uri == what.uri)) {
         return Ok(());
     }
-    let art = didl::parse(&what.metadata)
-        .ok()
-        .and_then(|objects| objects.into_iter().next())
-        .and_then(|object| object.art_uri);
-    let scheme = what.uri.split(':').next().unwrap_or_default();
+    let source = didl::parse(&what.metadata).ok().and_then(|objects| objects.into_iter().next());
+    let art = source.as_ref().and_then(|object| object.art_uri.clone());
+    let creator = source.as_ref().and_then(|object| object.creator.clone());
+    // What a favorite says to send is an item with no address of its own, whatever it came from.
+    let metadata = source.map_or(what.metadata, |object| {
+        didl::write(&DidlObject {
+            id: object.id,
+            parent_id: object.parent_id,
+            title: object.title,
+            class: object.class,
+            account: object.account,
+            ..DidlObject::default()
+        })
+    });
+    // A saved playlist is a file on the speakers, which has a form of its own.
+    let protocol_info = match what.uri.split(':').next().unwrap_or_default() {
+        "file" => "file:*:audio/mpegurl:*".to_owned(),
+        scheme => format!("{scheme}:*:*:*"),
+    };
     let elements = didl::write(&DidlObject {
         parent_id: LIST.to_owned(),
         title: what.title,
         class: didl::FAVORITE_CLASS.to_owned(),
         art_uri: art,
-        resource: Some(Resource {
-            protocol_info: format!("{scheme}:*:*:*"),
-            uri: what.uri,
-            duration_seconds: None,
-        }),
-        resource_metadata: Some(what.metadata),
+        resource: Some(Resource { protocol_info, uri: what.uri, duration_seconds: None }),
+        description: Some(creator.unwrap_or_else(|| kind_name(what.kind).to_owned())),
+        resource_metadata: Some(metadata),
         ..DidlObject::default()
     });
     let args = [("ContainerID", LIST), ("Elements", elements.as_str())];
     c.household.call(To::Any, Service::ContentDirectory, "CreateObject", &args).await?;
     Ok(())
+}
+
+/// Shown under a favorite's title when nobody made it.
+fn kind_name(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Playlist => "Sonos playlist",
+        ItemKind::Station => "Station",
+        ItemKind::Album => "Album",
+        ItemKind::Track => "Track",
+        _ => "Music",
+    }
 }
 
 pub async fn add_favorite(c: &SonosController, item: ItemId) -> Result<()> {

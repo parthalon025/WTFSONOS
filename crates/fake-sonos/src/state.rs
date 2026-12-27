@@ -127,6 +127,8 @@ pub struct Entry {
     pub duration: Option<String>,
     /// `r:resMD`, for favorites.
     pub metadata: Option<String>,
+    /// `r:description`, for favorites.
+    pub description: Option<String>,
 }
 
 /// Fields as `CreateAlarm` names them.
@@ -521,6 +523,9 @@ pub(crate) fn didl(entries: &[&Entry]) -> String {
                 let scheme = uri.split(':').next().unwrap_or_default();
                 format!("<res protocolInfo=\"{scheme}:*:*:*\"{duration}>{}</res>", escape(uri))
             });
+            // Real speakers name art for music files. They name none for radio.
+            let file = e.uri.as_deref().filter(|uri| uri.starts_with("x-file-cifs:"));
+            let art = file.map(|uri| format!("/getaa?s=1&u={}", percent(uri)));
             [
                 format!(
                     "<{tag} id=\"{}\" parentID=\"{}\" restricted=\"true\">",
@@ -532,6 +537,8 @@ pub(crate) fn didl(entries: &[&Entry]) -> String {
                 format!("<upnp:class>{}</upnp:class>", escape(&e.class)),
                 element("dc:creator", &e.creator),
                 element("upnp:album", &e.album),
+                element("upnp:albumArtURI", &art),
+                element("r:description", &e.description),
                 element("r:resMD", &e.metadata),
                 format!("</{tag}>"),
             ]
@@ -541,6 +548,14 @@ pub(crate) fn didl(entries: &[&Entry]) -> String {
     format!(
         "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">{items}</DIDL-Lite>"
     )
+}
+
+/// A URI as it stands inside the query of another one.
+fn percent(text: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
+    text.bytes()
+        .map(|b| if plain(b) { char::from(b).to_string() } else { format!("%{b:02x}") })
+        .collect()
 }
 
 pub(crate) fn escape(text: &str) -> String {

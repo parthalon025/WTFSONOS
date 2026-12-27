@@ -287,3 +287,43 @@ async fn line_in_is_named_and_levelled() {
     let none = s.controller.get_line_in(s.room(BOATHOUSE)).await;
     assert!(matches!(none, Err(Error::NotSupported(_))));
 }
+
+/// Real speakers that follow a group report PLAYING while the group is stopped.
+#[tokio::test]
+async fn a_rooms_state_comes_from_its_coordinator() {
+    let s = setup().await;
+    s.fake.state().group(&[BOATHOUSE, LIGHTHOUSE]);
+    s.fake.state().primary_mut(LIGHTHOUSE).transport.state = "PLAYING";
+
+    assert_eq!(playback(&s, LIGHTHOUSE).await.state, PlaybackState::Stopped);
+    let system = s.system().await;
+    let group = system.groups.iter().find(|g| g.coordinator == s.room(BOATHOUSE)).unwrap();
+    assert_eq!(group.playback.state, PlaybackState::Stopped);
+    let captured = s.controller.capture_playback(s.room(LIGHTHOUSE)).await.unwrap();
+    assert_eq!(captured.state, PlaybackState::Stopped);
+}
+
+/// Real speakers name art for music files and service tracks, and none for radio. Their own
+/// controllers then ask the speaker to draw it from the track's address.
+#[tokio::test]
+async fn what_plays_has_art_that_loads() {
+    let s = setup().await;
+    let playing_art = async |room: &str| playback(&s, room).await.track.unwrap().art;
+
+    let queued = playing_art(WORKSHOP).await.expect("a queued music file has art");
+    assert!(queued.as_str().starts_with("/getaa?"), "{queued:?}");
+    assert!(s.controller.load_art(queued).await.unwrap().content_type.starts_with("image/"));
+
+    let station = "x-sonosapi-stream:s123?sid=254&flags=8224&sn=0";
+    playing(&s, BOATHOUSE, station, &titled("Example FM"));
+    let radio = playing_art(BOATHOUSE).await.expect("radio without named art has art");
+    assert_eq!(
+        radio.as_str(),
+        "/getaa?s=1&u=x-sonosapi-stream%3as123%3fsid%3d254%26flags%3d8224%26sn%3d0"
+    );
+    assert!(s.controller.load_art(radio).await.is_ok());
+
+    // An address the speaker cannot draw from is not asked about.
+    playing(&s, LIGHTHOUSE, "http://127.0.0.1:9/a.mp3", &titled("A file on the web"));
+    assert_eq!(playing_art(LIGHTHOUSE).await, None);
+}

@@ -2,8 +2,8 @@
 ; from doing harm, and undoes what the app changed when it is uninstalled.
 ;
 ; Our pages come before the template's and end the program themselves, so the template's never come.
-; With /P, which a program passes that has decided already, such as the updater, only the page that
-; shows the progress comes.
+; With /P, which a program passes that has decided already, only the page that shows the progress
+; comes. Our own updates pass /S, which shows nothing.
 
 !include LogicLib.nsh
 !include WinVer.nsh
@@ -26,8 +26,6 @@ Var WtfsonosInstalled
 ; 1 after a button of our pages was pressed: a person is there to answer.
 Var WtfsonosPressed
 Var WtfsonosHadDesktopShortcut
-; 1 when an earlier uninstall kept the settings.
-Var WtfsonosKept
 ; What the installer is doing, for the message when it fails: "webview", "write", "close" or "finish".
 Var WtfsonosStep
 ; "everything" or "program", chosen in the uninstaller.
@@ -95,10 +93,6 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
     ${If} $WtfsonosRun == "newer"
       MessageBox MB_OK|MB_ICONINFORMATION "A newer version of ${PRODUCTNAME} ($WtfsonosInstalled) is already installed.$\n$\nThis installer has version ${VERSION}. Nothing was changed."
       Quit
-    ${EndIf}
-    ${If} $WtfsonosRun == "fresh"
-    ${AndIf} ${FileExists} "${WTFSONOS_DATA}\settings.json"
-      StrCpy $WtfsonosKept 1
     ${EndIf}
     Call PageStart
   FunctionEnd
@@ -180,35 +174,13 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
     !insertmacro PageClose
   FunctionEnd
 
+  ; The next page would be the template's.
   Function WtfsonosEnd
     ${If} $WtfsonosPressed <> 1
       ; Starts the app again when /R asks for it. It would come only after the template's last page.
       Call .onInstSuccess
-      Quit
     ${EndIf}
-    ${If} $WtfsonosKept <> 1
-      Quit
-    ${EndIf}
-    !insertmacro PageWindow "black" "${PRODUCTNAME} is installed again"
-    nsDialogs::Create 1018
-    Pop $R0
-    !insertmacro PageColor $R0 INK GROUND
-    !insertmacro PageFocusFrame $R0
-    !insertmacro PageText $R0 "Back together" "Everything is just as you left it."
-    !insertmacro PageLine $R0 ${PAGE_INNER}
-    !insertmacro PageOneButton $R0 "Open" "Open ${PRODUCTNAME}" WtfsonosOpen $R5
-    ${NSD_SetFocus} $R5
-    ${NSD_CreateTimer} PageFollowFocus 40
-    !insertmacro PageAnnounce $PageTitle "Back together. Everything is just as you left it."
-    nsDialogs::Show
-    ; The next page would be the template's.
     Quit
-  FunctionEnd
-
-  Function WtfsonosOpen
-    Pop $0
-    !insertmacro WtfsonosOpenApp
-    Call PageNext
   FunctionEnd
 
   Function .onGUIEnd
@@ -320,10 +292,6 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
   FunctionEnd
 !macroend
 
-!macro WtfsonosOpenApp
-  nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
-!macroend
-
 !macro NSIS_HOOK_PREINSTALL
   ; Everything slow or likely to fail comes first, while the old version still runs.
   StrCpy $WtfsonosStep "write"
@@ -360,9 +328,8 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
     ${If} $WtfsonosHadDesktopShortcut = 0
       Delete "$DESKTOP\${PRODUCTNAME}.lnk"
     ${EndIf}
-    ${If} $WtfsonosKept <> 1
-      !insertmacro WtfsonosOpenApp
-    ${EndIf}
+    ; It says "Back together" itself when an uninstall kept the settings, also after a silent install.
+    nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
   ${EndIf}
 !macroend
 

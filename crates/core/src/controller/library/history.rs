@@ -7,7 +7,7 @@ use super::{
     queue,
 };
 use crate::{
-    controller::{SonosController, control::art::art_id},
+    controller::{SonosController, control::art::playing_art_id},
     error::{Error, Result},
     household::To,
     store::{History, PlayedSource},
@@ -153,7 +153,7 @@ async fn entry(
     let first = |choices: [Option<String>; 3]| {
         choices.into_iter().flatten().find(|t| !t.is_empty()).unwrap_or_default()
     };
-    let art = art_id(described.art_uri.as_deref(), &what.uri);
+    let art = playing_art_id(described.art_uri.as_deref(), &what.uri);
     let (kind, title, subtitle, album, art, duration_seconds) = match station {
         Some(name) => {
             let title = first([name, track.station, Some(what.title)]);

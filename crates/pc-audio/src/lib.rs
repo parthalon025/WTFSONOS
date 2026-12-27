@@ -10,18 +10,23 @@
 //! | `clips.rs`, `speech.rs` | Announcements |
 //! | `assistants.rs` | PC sound for the MCP server, which is another process |
 
+#[cfg(windows)]
 mod assistants;
 mod clips;
 mod devices;
+#[cfg(not(windows))]
+mod elsewhere;
 mod engine;
 #[cfg(feature = "fake")]
 mod fake;
 mod restore;
 mod speaker;
+#[cfg(windows)]
 mod speech;
 mod stream;
 #[cfg(test)]
 mod testing;
+#[cfg(windows)]
 mod windows;
 
 use std::{sync::Arc, thread};
@@ -48,6 +53,8 @@ use crate::{
     stream::LocalStreams,
     windows::WindowsDevices,
 };
+#[cfg(not(windows))]
+use elsewhere::{assistants, speech, windows};
 #[cfg(feature = "fake")]
 pub use fake::FakePcAudio;
 

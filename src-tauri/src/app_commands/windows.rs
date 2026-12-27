@@ -18,15 +18,19 @@ pub async fn hide_window<R: Runtime>(app: &AppHandle<R>, window: AppWindow) -> R
 }
 
 pub async fn quit_app<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
-    let sound = app.state::<AppState>().pc_audio.clone();
-    if let Ok(sound) = sound {
-        // The room gets its music back.
-        match timeout(GIVE_BACK, sound.stop()).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => tracing::warn!("PC sound at the end: {error}"),
-            Err(_) => tracing::warn!("PC sound did not stop in time"),
-        }
-    }
+    release_speaker(app).await;
     app.exit(0);
     Ok(())
+}
+
+/// Gives a room that plays this PC its music back, before the app ends.
+pub async fn release_speaker<R: Runtime>(app: &AppHandle<R>) {
+    // A second start of the app ends before there is a state.
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let Ok(sound) = state.pc_audio.clone() else { return };
+    match timeout(GIVE_BACK, sound.stop()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::warn!("PC sound at the end: {error}"),
+        Err(_) => tracing::warn!("PC sound did not stop in time"),
+    }
 }

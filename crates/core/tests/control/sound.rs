@@ -153,3 +153,47 @@ async fn an_assistant_cannot_change_the_limit_or_the_output() {
     assert!(matches!(output, Err(Error::AssistantNotAllowed(_))));
     s.assert_nothing_sent();
 }
+
+/// Real speakers answer for parts they do not have: a soundbar without a Sub or surrounds, and
+/// lamps, both return values. Only bonded parts and capable models make a control.
+#[tokio::test]
+async fn an_answer_alone_does_not_make_a_sound_control() {
+    use SoundChange as C;
+    let s = setup().await;
+    {
+        let mut state = s.fake.state();
+        let answered = [
+            ("SubEnable", 1),
+            ("SubGain", 0),
+            ("SubCrossover", 0),
+            ("SurroundEnable", 1),
+            ("SurroundLevel", 0),
+            ("MusicSurroundLevel", 0),
+            ("SurroundMode", 1),
+            ("HeightChannelLevel", 0),
+        ];
+        state.primary_mut(BOATHOUSE).eq.extend(answered);
+        // The soundbar on its own, without its surrounds and Sub.
+        let soundbar = state.primary(CINEMA).id.clone();
+        state.players.retain(|p| p.bond.as_ref().is_none_or(|bond| bond.primary != soundbar));
+    }
+
+    for (room, height) in [(BOATHOUSE, None), (CINEMA, Some(0))] {
+        let sound = s.controller.get_sound(s.room(room)).await.unwrap();
+        assert_eq!(
+            (sound.sub_enabled, sound.sub_level, sound.sub_crossover),
+            (None, None, None),
+            "{room}"
+        );
+        assert_eq!(
+            (sound.surrounds_enabled, sound.surround_tv_level, sound.surround_music_mode),
+            (None, None, None),
+            "{room}"
+        );
+        assert_eq!(sound.height_level, height, "{room}");
+    }
+    for change in [C::SubLevel(1), C::SurroundTvLevel(1), C::HeightLevel(1)] {
+        let result = s.controller.set_sound(s.room(BOATHOUSE), change).await;
+        assert!(matches!(result, Err(Error::NotSupported(_))), "{change:?}: {result:?}");
+    }
+}

@@ -274,15 +274,13 @@ describe('the installer pages', { skip }, () => {
     assert.match(await failure(), /Version 0\.1\.0 is still installed and works as before/);
   });
 
-  test('settings that were kept bring the two back together', async () => {
+  // The app says "Back together" itself: a page here would say it twice.
+  test('an install over kept settings ends without another page', async () => {
     const program = preview();
     mkdirSync(path.join(folder, 'preview', 'data'));
     flag(path.join('data', 'settings.json'), '{}');
     const run = open(program);
     look(run.pid, { press: 'Install WTFSONOS' });
-    const page = look(run.pid, { title: 'Back together', press: 'Open WTFSONOS' });
-    assert.ok(page.texts.includes('Everything is just as you left it.'));
-    assert.deepEqual(page.buttons, ['Open WTFSONOS']);
     assert.equal(await run.ended, 0);
   });
 
@@ -389,7 +387,7 @@ test('our pages end the installer before the pages of the template', () => {
   for (const name of ['WtfsonosEnd', 'un.WtfsonosEnd']) {
     const [, end] = hooks.split(`Function ${name}\n`);
     // The template would ask for folders, offer to run the old uninstaller, or uninstall again.
-    assert.match(end.split('FunctionEnd')[0], /nsDialogs::Show[^]*Quit\s*$/);
+    assert.match(end.split('FunctionEnd')[0], /\n    Quit\s*$/);
   }
   const config = JSON.parse(readFileSync(new URL('../tauri.conf.json', import.meta.url), 'utf8'));
   assert.equal(config.bundle.windows.allowDowngrades, false);

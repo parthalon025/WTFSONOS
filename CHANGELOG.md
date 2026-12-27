@@ -17,10 +17,10 @@ The first version, 0.1.0.
 - Three first steps: find the icon, find the rooms, press play.
 - Automatic updates from the published releases on GitHub, with a switch. They wait until the app is idle, are checked against a signature, and the previous version comes back when the new one does not start.
 - Per-user installer with one button that needs no administrator rights, and repairs and updates in place. A failed or interrupted install leaves the version you had.
-- An uninstall that asks one question, keeps your settings or removes everything, and restores what the app changed.
+- An uninstall that asks one question, keeps your settings or removes everything, and restores what the app changed. Installing again after keeping your settings says so.
 
 ### Not in this version yet
 
-- Adding favorites and sending recorded clips to the speakers' own announcement service, until they are tested on real speakers.
+- Sending recorded clips to the speakers' own announcement service, until it is tested on real speakers. Favorites are tested with a saved playlist, not yet with a streaming track or a radio station.
 
 [Unreleased]: https://github.com/parthalon025/WTFSONOS/commits/main

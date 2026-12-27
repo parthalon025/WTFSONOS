@@ -14,7 +14,12 @@ use wtfsonos_core::{
 };
 use wtfsonos_mcp::clients::{Clients, SONOS_URL, UserFolders};
 
-const PROGRAM: &str = r"C:\Program Files\WTFSONOS\wtfsonos.exe";
+/// A path of the system the tests run on: the app ships for Windows, and CI also tests on Linux.
+const PROGRAM: &str = if cfg!(windows) {
+    r"C:\Program Files\WTFSONOS\wtfsonos.exe"
+} else {
+    "/opt/WTFSONOS/wtfsonos.exe"
+};
 
 const LOCAL: McpServer = McpServer::Wtfsonos;
 const SONOS: McpServer = McpServer::Sonos;

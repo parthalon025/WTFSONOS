@@ -462,7 +462,7 @@ export type RoomId = string;
 /**
  * One setting to change.
  */
-export type SettingChange = { "setting": "theme", "value": Theme } | { "setting": "defaultRoom", "value": RoomId | null } | { "setting": "roomOrder", "value": Array<RoomId> } | { "setting": "pinnedRooms", "value": Array<RoomId> } | { "setting": "hiddenRooms", "value": Array<RoomId> } | { "setting": "volumeStep", "value": number } | { "setting": "startAtSignIn", "value": boolean } | { "setting": "mediaKeys", "value": boolean } | { "setting": "hotkeys", "value": Array<Hotkey> } | { "setting": "assistant", "value": AssistantSettings } | { "setting": "welcomed", "value": boolean } | { "setting": "automaticUpdates", "value": boolean };
+export type SettingChange = { "setting": "theme", "value": Theme } | { "setting": "defaultRoom", "value": RoomId | null } | { "setting": "roomOrder", "value": Array<RoomId> } | { "setting": "pinnedRooms", "value": Array<RoomId> } | { "setting": "hiddenRooms", "value": Array<RoomId> } | { "setting": "volumeStep", "value": number } | { "setting": "startAtSignIn", "value": boolean } | { "setting": "mediaKeys", "value": boolean } | { "setting": "hotkeys", "value": Array<Hotkey> } | { "setting": "assistant", "value": AssistantSettings } | { "setting": "welcomed", "value": boolean } | { "setting": "automaticUpdates", "value": boolean } | { "setting": "cameBack", "value": boolean };
 
 /**
  * Everything the user chose. Anything that touches Windows is off until chosen.
@@ -487,7 +487,12 @@ welcomed: boolean,
 /**
  * Look for new versions and install them. Off means no update traffic at all.
  */
-automaticUpdates: boolean, };
+automaticUpdates: boolean, 
+/**
+ * The app was uninstalled with its settings kept, and is here again. The uninstall sets
+ * it; the "Back together" screen clears it.
+ */
+cameBack: boolean, };
 
 /**
  * What a pasted link points at.

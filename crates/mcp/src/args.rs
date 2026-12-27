@@ -381,8 +381,10 @@ pub struct ManagePlaylists {
     pub playlist_id: Option<String>,
     /// For "create", "rename" and "add_station".
     pub title: Option<String>,
-    /// For "add": an id from browse_music or get_queue.
+    /// For "add" and "add_favorite": an id from browse_music or get_queue.
     pub item_id: Option<String>,
+    /// "add_favorite" without item_id: the room whose current music to keep.
+    pub target: Option<String>,
     /// "reorder": the position to move from, counting from 1.
     pub from: Option<u32>,
     /// "reorder": the position to move to, counting from 1.
@@ -398,6 +400,8 @@ pub enum PlaylistAction {
     Add,
     Reorder,
     Rename,
+    /// Save something as a favorite.
+    AddFavorite,
     /// Save a radio station. Allowed together with play_url.
     AddStation,
     /// Make the speakers read the music library again.

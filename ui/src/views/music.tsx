@@ -26,13 +26,14 @@ function Favorites() {
     <Loaded {...favorites}>
       {(items) =>
         items.length === 0 ? (
-          <Empty>No favorites yet. Add them in the Sonos app.</Empty>
+          <Empty>No favorites yet. Use More on anything you can play, then Add to favorites.</Empty>
         ) : (
           <ul className="list" aria-label="Favorites" ref={list}>
             {items.map((item, index) => (
               <ItemRow
                 key={item.id}
                 item={item}
+                favorite
                 extra={
                   <>
                     <IconButton

@@ -218,6 +218,7 @@ export const settings: Settings = {
   assistant: { volumeCap: 60, allowPlayUrl: false, allowRoomSetup: false },
   welcomed: true,
   automaticUpdates: true,
+  cameBack: false,
 };
 
 /** Sound of a room, with null where `capabilities` says it is not supported. */

@@ -209,7 +209,8 @@ async fn probe(c: &SonosController, zone: &Zone) -> Result<Capabilities> {
         lip_sync: tv && lip_sync?,
         surrounds: (has(PlayerRole::SurroundLeft) || has(PlayerRole::SurroundRight)) && surrounds?,
         sub: (has(PlayerRole::Sub) || info.flag(1, SUB_OUT) == Some(true)) && sub?,
-        height: tv && info.flag(3, HEIGHT_TUNING).unwrap_or(true) && height?,
+        // A successful GetEQ proves nothing here: speakers without the part answer with a default.
+        height: tv && info.flag(3, HEIGHT_TUNING) == Some(true) && height?,
         trueplay: flag(trueplay?, "RoomCalibrationAvailable"),
         volume_limit: limit?,
         fixed_output: flag(fixed?, "CurrentSupportsFixed"),

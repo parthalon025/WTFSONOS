@@ -196,17 +196,36 @@ pub fn create<R: Runtime>(
     Ok(made)
 }
 
-fn present<R: Runtime>(window: &WebviewWindow<R>, kind: AppWindow) -> Result<()> {
-    // The person may have changed the text size since it was open.
+/// Matches what a window shows, and the size of the two small ones, to the text size of Windows.
+/// The full window keeps the size the person gave it.
+fn fit<R: Runtime>(window: &WebviewWindow<R>, kind: AppWindow) -> Result<()> {
     let text_scale = text_scale(window.app_handle());
     window.set_zoom(text_scale).map_err(failed)?;
-    if kind == AppWindow::Mini {
-        let (width, height) = size(kind, text_scale);
-        window.set_size(LogicalSize::new(width, height)).map_err(failed)?;
+    match kind {
+        AppWindow::Flyout => place(window, kind),
+        AppWindow::Mini => {
+            let (width, height) = size(kind, text_scale);
+            window.set_size(LogicalSize::new(width, height)).map_err(failed)
+        }
+        AppWindow::Main => Ok(()),
     }
-    if kind == AppWindow::Flyout {
-        place(window, kind)?;
-    } else if window.is_minimized().map_err(failed)? {
+}
+
+/// The text size changed: the windows that are there follow, open or hidden.
+pub fn rescale<R: Runtime>(app: &AppHandle<R>) {
+    for kind in [AppWindow::Flyout, AppWindow::Main, AppWindow::Mini] {
+        if let Some(window) = app.get_webview_window(label(kind))
+            && let Err(error) = fit(&window, kind)
+        {
+            tracing::warn!("the text size of the {} window: {error}", label(kind));
+        }
+    }
+}
+
+fn present<R: Runtime>(window: &WebviewWindow<R>, kind: AppWindow) -> Result<()> {
+    // The person may have changed the text size since it was open.
+    fit(window, kind)?;
+    if window.is_minimized().map_err(failed)? {
         window.unminimize().map_err(failed)?;
     }
     window.show().and_then(|()| window.set_focus()).map_err(failed)?;

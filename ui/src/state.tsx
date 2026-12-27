@@ -28,7 +28,8 @@ export type ViewId =
   | 'pc'
   | 'settings'
   | 'more'
-  | 'welcome';
+  | 'welcome'
+  | 'back';
 
 /** Runs a command and shows its error. Null means it failed. */
 export type Run = <K extends CommandName>(
@@ -185,6 +186,7 @@ export function AppProvider({ fresh = false, children }: { fresh?: boolean; chil
       .then((loaded) => {
         setSettings(loaded);
         if (!loaded.welcomed) show('welcome');
+        else if (loaded.cameBack) show('back');
       })
       .catch((reason: unknown) => {
         setFailure(BackendError.from(reason).report);
@@ -233,6 +235,14 @@ export function AppProvider({ fresh = false, children }: { fresh?: boolean; chil
   if (welcomed !== wasWelcomed) {
     setWasWelcomed(welcomed);
     if (wasWelcomed === false && welcomed && view === 'welcome') show('rooms');
+  }
+
+  // Another window closed "Back together".
+  const cameBack = settings?.cameBack;
+  const [hadComeBack, setHadComeBack] = useState(cameBack);
+  if (cameBack !== hadComeBack) {
+    setHadComeBack(cameBack);
+    if (hadComeBack && cameBack === false && view === 'back') show('rooms');
   }
 
   const theme = settings?.theme;

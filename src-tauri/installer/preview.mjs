@@ -100,12 +100,9 @@ async function pictures(folder) {
     writeFileSync(file('no-internet'), '');
     await walk(program, [], [{ name: 'install', key: 'Enter' }, { name: 'install-failed', title: 'OK' }]);
     rmSync(file('no-internet'));
-    mkdirSync(file('data'));
-    writeFileSync(file('data/settings.json'), '{}');
     await walk(program, [], [
       { key: 'Enter' },
       { name: 'installing', title: 'Installing WTFSONOS' },
-      { name: 'back-together', title: 'Back together' },
     ]);
     for (const [name, version] of [['repair', '0.2.0'], ['update', '0.1.0'], ['newer', '0.9.0']]) {
       reg('add', `HKCU\\${key}`, '/v', 'DisplayVersion', '/d', version, '/f', '/reg:64');

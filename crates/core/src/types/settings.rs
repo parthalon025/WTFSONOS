@@ -27,6 +27,9 @@ contract! {
         pub welcomed: bool,
         /// Look for new versions and install them. Off means no update traffic at all.
         pub automatic_updates: bool,
+        /// The app was uninstalled with its settings kept, and is here again. The uninstall sets
+        /// it; the "Back together" screen clears it.
+        pub came_back: bool,
     }
 
     #[derive(Copy, Eq, Default)]
@@ -80,6 +83,7 @@ contract! {
         Assistant(AssistantSettings),
         Welcomed(bool),
         AutomaticUpdates(bool),
+        CameBack(bool),
     }
 }
 
@@ -108,6 +112,7 @@ impl Default for Settings {
             assistant: AssistantSettings::default(),
             welcomed: false,
             automatic_updates: true,
+            came_back: false,
         }
     }
 }
@@ -127,6 +132,7 @@ impl Settings {
             SettingChange::Hotkeys(v) => self.hotkeys = v,
             SettingChange::Welcomed(v) => self.welcomed = v,
             SettingChange::AutomaticUpdates(v) => self.automatic_updates = v,
+            SettingChange::CameBack(v) => self.came_back = v,
             SettingChange::Assistant(v) => {
                 self.assistant = AssistantSettings { volume_cap: v.volume_cap.min(100), ..v };
             }
