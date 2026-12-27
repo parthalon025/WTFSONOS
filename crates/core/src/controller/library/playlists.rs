@@ -50,7 +50,8 @@ pub async fn add_to_playlist(c: &SonosController, playlist: ItemId, item: ItemId
         let message = "Radio and inputs cannot be added to a playlist.";
         return Err(Error::InvalidInput(message.into()));
     }
-    let update_id = items::browse(c, To::Any, id, 0, 1).await?.update_id.to_string();
+    let page = items::browse(c, To::Any, id, 0, 1).await?;
+    let update_id = page.update_id.to_string();
     let args = [
         ("ObjectID", id),
         ("UpdateID", update_id.as_str()),
@@ -58,8 +59,7 @@ pub async fn add_to_playlist(c: &SonosController, playlist: ItemId, item: ItemId
         ("EnqueuedURIMetaData", what.metadata.as_str()),
         ("AddAtIndex", AT_END),
     ];
-    c.household.call(To::Any, Service::AvTransport, "AddURIToSavedQueue", &args).await?;
-    Ok(())
+    queue::add_once(c, To::Any, id, page.total, "AddURIToSavedQueue", &args).await.map(drop)
 }
 
 /// The playlist's length, when it is still the one the caller read.

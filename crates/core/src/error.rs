@@ -33,11 +33,13 @@ pub enum Error {
     UnsupportedFormat,
     #[error("The list changed while you were editing it.")]
     ListChanged,
-    #[error(
-        "The queue changed while this was being added, so nothing in it was removed or moved. The \
-         new music is in the queue."
-    )]
-    QueueMoved,
+    /// An edit of a list that stopped after its first step: what the list holds now, and why it
+    /// stopped. Its next step never says to try again, which would add or remove twice.
+    #[error("{left} {cause}")]
+    Unfinished { left: &'static str, cause: Box<Error> },
+    /// Another process, or an earlier press, still edits the same list.
+    #[error("Another change to this list is still being made.")]
+    Busy,
     #[error("The speakers do not show the change to your favorites yet.")]
     FavoritesNotUpdated,
     #[error("This speaker does not support {0}.")]
@@ -93,7 +95,8 @@ impl Error {
             | Self::Announcing
             | Self::CannotGoBack
             | Self::NotSupported(_) => ErrorKind::NotSupported,
-            Self::ListChanged | Self::QueueMoved => ErrorKind::ListChanged,
+            Self::ListChanged | Self::Busy => ErrorKind::ListChanged,
+            Self::Unfinished { cause, .. } => cause.kind(),
             Self::ServiceNotLinked { .. } => ErrorKind::ServiceNotLinked,
             Self::InvalidInput(_) => ErrorKind::InvalidInput,
             Self::AssistantNotAllowed(_) => ErrorKind::AssistantNotAllowed,
@@ -113,7 +116,7 @@ impl Error {
                 "Check that this PC is on the same network as your speakers, or add a speaker by address."
             }
             Self::RoomNotFound | Self::ItemNotFound | Self::ListChanged => "Refresh and try again.",
-            Self::QueueMoved => "Look at the queue before adding it again.",
+            Self::Unfinished { .. } => "Look at the list before you go on.",
             Self::FavoritesNotUpdated => "Look at your favorites again in a moment.",
             Self::Unreachable | Self::TimedOut(_) => {
                 "Check that the speaker has power and is on your network, then try again."
@@ -136,7 +139,7 @@ impl Error {
             Self::DamagedData(_) => {
                 "In WTFSONOS, open Settings, Diagnostics and choose Repair saved data."
             }
-            Self::Announcing => "Try again in a moment.",
+            Self::Announcing | Self::Busy => "Try again in a moment.",
             Self::CannotGoBack => {
                 "Start the music again where it came from, such as AirPlay, or group the room again."
             }
@@ -152,6 +155,11 @@ impl Error {
     pub fn may_pass(&self) -> bool {
         matches!(self, Self::RoomNotFound | Self::Announcing | Self::NoSpeakers)
             || matches!(self.kind(), ErrorKind::Unreachable | ErrorKind::UpnpDisabled)
+    }
+
+    /// The speaker may or may not have done what it was asked.
+    pub(crate) fn unanswered(&self) -> bool {
+        matches!(self, Self::Unreachable | Self::TimedOut(_) | Self::BadResponse(_))
     }
 
     pub fn report(&self) -> ErrorReport {

@@ -195,6 +195,7 @@ impl SoapError {
                 (Service::AvTransport, 711) => Error::InvalidSeek,
                 (Service::AvTransport, 712) => Error::PlayModeUnsupported,
                 (Service::AvTransport, 714) => Error::UnsupportedFormat,
+                (Service::AvTransport, 1028) => Error::ListChanged,
                 (Service::ContentDirectory, 701) => Error::ItemNotFound,
                 _ => Error::Refused { action: action.to_owned(), code },
             },

@@ -27,6 +27,8 @@ pub struct Household {
     pub unlisted: Vec<Unlisted>,
     /// How many songs `SaveQueue` leaves out, as real speakers sometimes do.
     pub save_drops: usize,
+    /// Decides where songs go that are added in shuffle mode. Any number gives other places.
+    pub scatter: u64,
 }
 
 /// A favorite that was added or removed, and that the list does not show yet.
@@ -356,6 +358,13 @@ impl Household {
         }
     }
 
+    /// A number below `limit`, from `scatter`. The same start gives the same numbers.
+    pub(crate) fn random(&mut self, limit: usize) -> usize {
+        self.scatter =
+            self.scatter.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+        usize::try_from(self.scatter >> 33).unwrap_or(0) % limit
+    }
+
     fn new_group_id(&mut self, coordinator: &str) -> String {
         format!("{coordinator}:{}", self.new_id())
     }
@@ -437,6 +446,7 @@ impl Household {
             favorite_lag: 2,
             unlisted: Vec::new(),
             save_drops: 0,
+            scatter: 1,
         }
     }
 }

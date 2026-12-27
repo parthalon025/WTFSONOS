@@ -148,7 +148,7 @@ async fn queue_edits_are_one_based_and_checked() {
     assert_eq!(s.queue(WORKSHOP), ["Track 3", "Track 4", "Track 1", "Track 2"]);
 
     let stale = [("UpdateID", "1"), ("StartingIndex", "1"), ("NumberOfTracks", "1")];
-    assert!(matches!(edit("RemoveTrackRangeFromQueue", &stale).await, Err(Error::Refused { .. })));
+    assert!(matches!(edit("RemoveTrackRangeFromQueue", &stale).await, Err(Error::ListChanged)));
     let current = [("UpdateID", "2"), ("StartingIndex", "2"), ("NumberOfTracks", "2")];
     edit("RemoveTrackRangeFromQueue", &current).await.unwrap();
     assert_eq!(s.queue(WORKSHOP), ["Track 3", "Track 2"]);

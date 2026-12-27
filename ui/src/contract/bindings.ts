@@ -716,7 +716,8 @@ export interface Commands {
   remove_from_queue: { args: { room: RoomId; indexes: Array<number>; updateId: number }; result: null };
   /** Move `count` items from `start` to before `insert_before`. All 0-based. */
   move_in_queue: { args: { room: RoomId; start: number; count: number; insertBefore: number; updateId: number }; result: null };
-  clear_queue: { args: { room: RoomId }; result: null };
+  /** With `update_id`, only while the queue is still the one that was read. */
+  clear_queue: { args: { room: RoomId; updateId: number | null }; result: null };
   save_queue_as_playlist: { args: { room: RoomId; title: string }; result: SavedQueue };
   list_playlists: { args: Record<string, never>; result: Array<Item> };
   get_playlist: { args: { playlist: ItemId; offset: number; limit: number }; result: ItemPage };

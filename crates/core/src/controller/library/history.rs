@@ -12,7 +12,8 @@ use crate::{
     household::To,
     store::{History, PlayedSource},
     types::{
-        HistoryEntry, Item, ItemId, ItemKind, Playback, PlaybackState, RoomId, Source, System,
+        HistoryEntry, Item, ItemId, ItemKind, Playback, PlaybackState, QueuePlace, RoomId, Source,
+        System,
     },
 };
 
@@ -58,19 +59,19 @@ pub(super) fn played_source(c: &SonosController, id: &str) -> Result<Playable> {
     Ok(Playable { uri: source.uri, metadata: source.metadata, title: item.title, kind: item.kind })
 }
 
-pub(super) fn queue_place(c: &SonosController, lead: &RoomId) -> Result<Option<u32>> {
-    Ok(c.store.read::<History>()?.queue_places.get(lead).copied())
+pub(super) fn queue_place(c: &SonosController, lead: &RoomId) -> Result<Option<QueuePlace>> {
+    Ok(c.store.read::<History>()?.queue_songs.remove(lead))
 }
 
 pub(super) fn set_queue_place(
     c: &SonosController,
     lead: &RoomId,
-    track: Option<u32>,
+    place: Option<QueuePlace>,
 ) -> Result<()> {
     c.store.update::<History>(|history| {
-        match track {
-            Some(track) => history.queue_places.insert(lead.clone(), track),
-            None => history.queue_places.remove(lead),
+        match place {
+            Some(place) => history.queue_songs.insert(lead.clone(), place),
+            None => history.queue_songs.remove(lead),
         };
         Ok(())
     })?;
@@ -106,18 +107,17 @@ pub async fn record_played(c: &SonosController, system: &System) -> Result<()> {
         // Not while stopped: a queue that was just selected again reports its first track.
         let in_queue = playback.source == Source::Queue
             && matches!(playback.state, PlaybackState::Playing | PlaybackState::Paused);
-        if let Some(place) = playback.queue_position.filter(|_| in_queue)
-            && history.queue_places.get(lead) != Some(&place)
+        let key = heard_as(playback).filter(|key| {
+            playback.state == PlaybackState::Playing && history.now_playing.get(lead) != Some(key)
+        });
+        // Another song can have the same number, after the queue was replaced.
+        if let Some(track) = playback.queue_position.filter(|_| in_queue)
+            && (key.is_some() || history.queue_songs.get(lead).map(|p| p.track) != Some(track))
+            && let Err(error) = queue::note_place(c, lead, track).await
         {
-            set_queue_place(c, lead, Some(place))?;
+            outcome = Err(error);
         }
-        if playback.state != PlaybackState::Playing {
-            continue;
-        }
-        let Some(key) = heard_as(playback) else { continue };
-        if history.now_playing.get(lead) == Some(&key) {
-            continue;
-        }
+        let Some(key) = key else { continue };
         // One silent group must not keep the others out of the history.
         match entry(c, lead, playback).await {
             Ok(Some((entry, source))) => add(c, lead, key, entry, source)?,

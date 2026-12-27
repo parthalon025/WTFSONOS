@@ -119,7 +119,8 @@ macro_rules! with_speaker_commands {
                 remove_from_queue(room: RoomId, indexes: Vec<u32>, update_id: u32) -> ();
                 /// Move `count` items from `start` to before `insert_before`. All 0-based.
                 move_in_queue(room: RoomId, start: u32, count: u32, insert_before: u32, update_id: u32) -> ();
-                clear_queue(room: RoomId) -> ();
+                /// With `update_id`, only while the queue is still the one that was read.
+                clear_queue(room: RoomId, update_id: Option<u32>) -> ();
                 save_queue_as_playlist(room: RoomId, title: String) -> SavedQueue;
             }
             library::playlists {

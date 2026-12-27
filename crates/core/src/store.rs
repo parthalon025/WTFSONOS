@@ -16,7 +16,10 @@ use serde_json::{Map, Value};
 
 use crate::{
     error::{Error, Result},
-    types::{HistoryEntry, ItemId, OutputId, PlaybackSnapshot, Preset, RoomId, Settings, System},
+    types::{
+        HistoryEntry, ItemId, OutputId, PlaybackSnapshot, Preset, QueuePlace, RoomId, Settings,
+        System,
+    },
 };
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -65,8 +68,8 @@ pub struct History {
     pub sources: BTreeMap<ItemId, PlayedSource>,
     /// What each coordinator was last heard playing, so that one play is recorded once.
     pub now_playing: BTreeMap<RoomId, String>,
-    /// The queue track each coordinator last played, to return to after TV or radio.
-    pub queue_places: BTreeMap<RoomId, u32>,
+    /// The song each coordinator's queue was at, to return to after TV or radio.
+    pub queue_songs: BTreeMap<RoomId, QueuePlace>,
     /// Favorites added or removed a moment ago, which the speakers may not list that way yet. Kept
     /// here so that the window and the assistants both see them, and neither adds one twice.
     pub favorite_changes: Vec<FavoriteChange>,
@@ -75,7 +78,7 @@ pub struct History {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteChange {
-    /// `FV:2/<n>`.
+    /// `FV:2/<n>`, or `?` and the song when the speaker's answer to adding it was lost.
     pub id: String,
     /// What was sent to add it. None for one that was removed.
     pub elements: Option<String>,
@@ -185,7 +188,6 @@ impl Store {
 
     /// Changes a document and returns the new one. If `change` fails, nothing is written.
     pub fn update<T: Document>(&self, change: impl FnOnce(&mut T) -> Result<()>) -> Result<T> {
-        fs::create_dir_all(&self.folder).map_err(storage)?;
         let _lock = self.lock(T::FILE)?;
         let (mut document, mut fields) = self.load::<T>()?;
         change(&mut document)?;
@@ -246,24 +248,32 @@ impl Store {
     }
 
     fn lock(&self, file: &str) -> Result<File> {
+        let started = Instant::now();
+        loop {
+            match self.try_lock(file)? {
+                Some(lock) => return Ok(lock),
+                None if started.elapsed() < LOCK_TIMEOUT => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                None => return Err(Error::Storage(format!("{file} is in use"))),
+            }
+        }
+    }
+
+    /// A lock that every process with this folder sees, until it is dropped or the process ends.
+    /// None while somebody else has it, in this process or another.
+    pub(crate) fn try_lock(&self, name: &str) -> Result<Option<File>> {
+        fs::create_dir_all(&self.folder).map_err(storage)?;
         let lock = File::options()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.folder.join(format!("{file}.lock")))
+            .open(self.folder.join(format!("{name}.lock")))
             .map_err(storage)?;
-        let started = Instant::now();
-        loop {
-            match lock.try_lock() {
-                Ok(()) => return Ok(lock),
-                Err(TryLockError::WouldBlock) if started.elapsed() < LOCK_TIMEOUT => {
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(TryLockError::WouldBlock) => {
-                    return Err(Error::Storage(format!("{file} is in use")));
-                }
-                Err(TryLockError::Error(e)) => return Err(storage(e)),
-            }
+        match lock.try_lock() {
+            Ok(()) => Ok(Some(lock)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(storage(e)),
         }
     }
 

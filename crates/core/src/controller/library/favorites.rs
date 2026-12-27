@@ -1,9 +1,9 @@
 //! The household's favorites. Real speakers list a new or removed one only after some seconds, so
 //! a change is waited for, and shown as made in the meantime.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use tokio::{sync::Mutex, time::sleep};
+use tokio::time::sleep;
 
 use super::{
     items::{self, Playable},
@@ -24,13 +24,6 @@ const LIST: &str = "FV:2";
 const LOOKS: u32 = 30;
 /// How long a change is shown as made before the speakers' own list is believed again, in seconds.
 const REMEMBERED: u64 = 60;
-/// One at a time: two adds of the same thing would both find it missing.
-static TURN: Mutex<()> = Mutex::const_new(());
-
-fn pause() -> Duration {
-    // Development builds only reach the pretend household, which counts readings, not seconds.
-    Duration::from_millis(if crate::loopback_only() { 10 } else { 500 })
-}
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
@@ -59,46 +52,63 @@ async fn current(c: &SonosController) -> Result<Vec<DidlObject>> {
     let mut listed = items::browse_all(c, LIST).await?;
     let mut arrived = Vec::new();
     for change in changes(c)? {
-        match &change.elements {
-            None => listed.retain(|o| o.id != change.id),
-            Some(_) if listed.iter().any(|o| o.id == change.id) => arrived.push(change.id),
-            Some(elements) => listed.extend(
-                didl::parse(elements)?
-                    .into_iter()
-                    .next()
-                    .map(|object| DidlObject { id: change.id.clone(), ..object }),
-            ),
+        let Some(elements) = &change.elements else {
+            let before = listed.len();
+            listed.retain(|o| o.id != change.id);
+            if listed.len() == before {
+                arrived.push(change.id);
+            }
+            continue;
+        };
+        let Some(object) = didl::parse(elements)?.into_iter().next() else { continue };
+        let object = DidlObject { id: change.id, ..object };
+        if listed.iter().any(|o| o.id == object.id || (is_guess(&object) && same(o, &object))) {
+            arrived.push(object.id);
+        } else {
+            listed.push(object);
         }
     }
+    // From now on the speakers are believed: a later change in another app must not be undone.
     if !arrived.is_empty() {
-        // A later removal in another app must not bring it back.
         c.store.update::<History>(|history| {
-            history.favorite_changes.retain(|k| k.elements.is_none() || !arrived.contains(&k.id));
+            history.favorite_changes.retain(|change| !arrived.contains(&change.id));
             Ok(())
         })?;
     }
     Ok(listed)
 }
 
+fn same(one: &DidlObject, other: &DidlObject) -> bool {
+    items::song(items::uri_of(one)) == items::song(items::uri_of(other))
+}
+
+/// True for a favorite that was sent to the speakers and has no id, because their answer was lost.
+fn is_guess(object: &DidlObject) -> bool {
+    object.id.starts_with('?')
+}
+
 pub(super) async fn find(c: &SonosController, id: &str) -> Result<DidlObject> {
     current(c).await?.into_iter().find(|o| o.id == id).ok_or(Error::ItemNotFound)
 }
 
-/// Waits, up to a limit, until the speakers list the favorite, or no longer do.
-async fn wait(c: &SonosController, id: &str, listed: bool) -> Result<()> {
+/// Waits, up to a limit, until the speakers' own list shows the change.
+async fn wait(c: &SonosController, there: impl Fn(&[DidlObject]) -> bool + Send) -> Result<()> {
     for look in 0..LOOKS {
-        if items::browse_all(c, LIST).await?.iter().any(|o| o.id == id) == listed {
+        if there(&items::browse_all(c, LIST).await?) {
+            // This forgets the change. If it fails, the next look at the favorites does so.
+            let _ = current(c).await;
             return Ok(());
         }
         if look + 1 < LOOKS {
-            sleep(pause()).await;
+            sleep(super::pause()).await;
         }
     }
     Err(Error::FavoritesNotUpdated)
 }
 
 pub async fn list_favorites(c: &SonosController) -> Result<Vec<Item>> {
-    let mut favorites: Vec<Item> = current(c).await?.iter().map(row).collect();
+    let current = current(c).await?;
+    let mut favorites: Vec<Item> = current.iter().filter(|o| !is_guess(o)).map(row).collect();
     let order = c.store.read::<Settings>()?.favorite_order;
     // Stable, so those without a place stay in the speakers' order.
     favorites.sort_by_key(|f| order.iter().position(|id| *id == f.id).unwrap_or(order.len()));
@@ -126,25 +136,27 @@ async fn create(c: &SonosController, what: Playable) -> Result<()> {
                        for now.";
         return Err(Error::InvalidInput(message.into()));
     }
-    let turn = TURN.lock().await;
+    // One at a time: two adds of the same thing would both find it missing.
+    let turn = super::turn(c, "favorites").await?;
     let song = items::song(&what.uri);
-    let there = current(c).await?.into_iter().find(|o| items::song(items::uri_of(o)) == song);
-    let id = match there {
-        // Added a moment ago and not listed yet, or there all along.
-        Some(there) => there.id,
-        None => {
-            let elements = favorite_of(what, apple);
-            let args = [("ContainerID", LIST), ("Elements", elements.as_str())];
-            let action = "CreateObject";
-            let answer =
-                c.household.call(To::Any, Service::ContentDirectory, action, &args).await?;
-            let id = answer.text("ObjectID")?.to_owned();
-            remember(c, &id, Some(elements))?;
-            id
-        }
+    let listed = |objects: &[DidlObject]| {
+        objects.iter().any(|object| items::song(items::uri_of(object)) == song)
     };
+    // It can be there all along, or added a moment ago and not listed yet.
+    if !listed(&current(c).await?) {
+        let elements = favorite_of(what, apple);
+        let args = [("ContainerID", LIST), ("Elements", elements.as_str())];
+        let service = Service::ContentDirectory;
+        let answer = c.household.call(To::Any, service, "CreateObject", &args).await;
+        let id = match answer.and_then(|answer| answer.text("ObjectID").map(str::to_owned)) {
+            // Perhaps it was added. The list will tell, and until then it counts as added.
+            Err(lost) if lost.unanswered() => format!("?{song}"),
+            id => id?,
+        };
+        remember(c, &id, Some(elements))?;
+    }
     drop(turn);
-    wait(c, &id, true).await
+    wait(c, listed).await
 }
 
 /// What to send to make a favorite of `what`.
@@ -245,7 +257,7 @@ pub async fn remove_favorite(c: &SonosController, item: ItemId) -> Result<()> {
         settings.favorite_order.retain(|kept| *kept != item);
         Ok(())
     })?;
-    wait(c, id, false).await
+    wait(c, |listed| listed.iter().all(|object| object.id != id)).await
 }
 
 pub async fn set_favorite_order(c: &SonosController, items: Vec<ItemId>) -> Result<()> {

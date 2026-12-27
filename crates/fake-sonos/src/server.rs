@@ -7,7 +7,7 @@ use tokio::{
     net::{TcpListener, TcpStream, UdpSocket},
 };
 
-use crate::{Fault, Request, Shared, lock, services, state::escape};
+use crate::{Event, Fault, Request, Shared, lock, services, state::escape};
 
 const SERVER: &str = "Linux UPnP/1.0 Sonos/99.9-99999 (FAKE)";
 
@@ -35,6 +35,7 @@ async fn answer(mut stream: TcpStream, player: String, shared: Arc<Mutex<Shared>
     if let Some(Fault::Slow(delay)) = fault {
         tokio::time::sleep(delay).await;
     }
+    let mut fault = fault;
     let response = if incoming.method == "GET" {
         match services::page(&lock(&shared).household, &player, &incoming.path) {
             Some(page) => http(200, page.content_type, &page.body),
@@ -43,7 +44,10 @@ async fn answer(mut stream: TcpStream, player: String, shared: Arc<Mutex<Shared>
     } else if fault == Some(Fault::UpnpOff) {
         http(403, "text/html", b"")
     } else {
-        let (status, body) = control(&shared, &player, &incoming);
+        let (status, body, lost) = control(&shared, &player, &incoming);
+        if lost {
+            fault = Some(Fault::HangsUp);
+        }
         http(status, "text/xml; charset=\"utf-8\"", body.as_bytes())
     };
     let _ = match fault {
@@ -97,15 +101,15 @@ fn http(status: u16, content_type: &str, body: &[u8]) -> Vec<u8> {
     response
 }
 
-/// Handles one SOAP request the way a strict speaker would.
-fn control(shared: &Mutex<Shared>, player: &str, incoming: &Incoming) -> (u16, String) {
+/// Handles one SOAP request the way a strict speaker would. True when the answer gets lost.
+fn control(shared: &Mutex<Shared>, player: &str, incoming: &Incoming) -> (u16, String, bool) {
     let Some((service, action, mut args)) = parse(incoming) else {
-        return (400, String::new());
+        return (400, String::new(), false);
     };
     let mut shared = lock(shared);
     let supported = shared.household.player(player).services().contains(&service.as_str());
     if services::control_path(&service) != Some(incoming.path.as_str()) || !supported {
-        return (404, String::new());
+        return (404, String::new(), false);
     }
 
     let needs_instance =
@@ -132,7 +136,16 @@ fn control(shared: &Mutex<Shared>, player: &str, incoming: &Incoming) -> (u16, S
         *times -= 1;
         result = Some(Err(*code));
     }
-    match result.unwrap_or_else(|| services::control(&mut shared.household, &request)) {
+    let mut lost = false;
+    for event in due(&mut shared, &request.action) {
+        match event {
+            Event::Meanwhile(change) => change(&mut shared.household),
+            Event::Refuses(code) => result = Some(Err(code)),
+            Event::LosesAnswer => lost = true,
+        }
+    }
+    let result = result.unwrap_or_else(|| services::control(&mut shared.household, &request));
+    let (status, body) = match result {
         Ok(values) => {
             let values: String =
                 values.iter().map(|(n, v)| format!("<{n}>{}</{n}>", escape(v))).collect();
@@ -153,7 +166,23 @@ fn control(shared: &Mutex<Shared>, player: &str, incoming: &Incoming) -> (u16, S
                  </detail></s:Fault>"
             )),
         ),
+    };
+    (status, body, lost)
+}
+
+/// The events planned for this request, and one request less to wait for the others.
+fn due(shared: &mut Shared, action: &str) -> Vec<Event> {
+    let mut due = Vec::new();
+    for mut planned in std::mem::take(&mut shared.planned) {
+        match (planned.action == action, planned.skip) {
+            (true, 0) => due.push(planned.event),
+            (same, _) => {
+                planned.skip -= usize::from(same);
+                shared.planned.push(planned);
+            }
+        }
     }
+    due
 }
 
 fn envelope(content: &str) -> String {

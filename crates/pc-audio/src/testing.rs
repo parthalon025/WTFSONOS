@@ -237,7 +237,7 @@ impl RoomCommands for FakeRoom {
             uri: state.uri.clone(),
             uri_metadata: String::new(),
             track: None,
-            track_uri: None,
+            place: None,
             position_seconds: None,
             volume: state.volume,
             muted: false,

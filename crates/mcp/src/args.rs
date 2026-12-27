@@ -138,7 +138,8 @@ pub struct EditQueue {
     /// The updateId get_queue gave. With it, a queue that changed since is left alone.
     pub update_id: Option<u32>,
     /// The ids get_queue gave for the tracks meant, in queue order. Each is checked to be still at
-    /// its place. "remove" and "reorder" need these or update_id.
+    /// its place. "remove", "reorder" and "jump_to" need these or update_id. "clear" empties the
+    /// whole queue and takes no tracks.
     pub item_ids: Option<Vec<String>>,
 }
 
@@ -228,7 +229,9 @@ pub struct PlayItem {
     /// A link to a song, album or playlist on Spotify, Apple Music, TIDAL or Deezer. It plays when
     /// the service is added in the user's Sonos app.
     pub link: Option<String>,
-    /// "replace" (the default) empties the queue and plays now. "next" and "add" keep it.
+    /// "replace" (the default) plays now, and music takes the place of the whole queue. "next" plays
+    /// after the current track and "add" at the end, or anywhere in shuffle mode. Both keep the
+    /// queue. A station only takes "replace", and the queue stays behind it.
     pub mode: Option<Mode>,
 }
 

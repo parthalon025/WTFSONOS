@@ -283,7 +283,11 @@ function QueueOf({ group, system }: { group: Group; system: System }) {
           onClose={() => {
             setClearing(false);
           }}
-          onConfirm={() => void run('clear_queue', { room })}
+          onConfirm={() =>
+            void run('clear_queue', { room, updateId: queue.data?.updateId ?? null }).then((done) => {
+              if (!done) queue.reload();
+            })
+          }
         >
           <p>
             All {total} tracks are removed from the queue of {name}.

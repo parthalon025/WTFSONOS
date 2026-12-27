@@ -31,7 +31,8 @@ export class MockHousehold {
     ['workshop', data.tracks('Q:0', 12).map((track, i) => ({ ...track, favoritable: i === 2 }))],
   ]);
   sounds = new Map(this.rooms.map((room) => [room.id, data.sound(room)]));
-  updateId = 1;
+  /** As on real speakers, the queue has a count of its own. */
+  updateIds = { queue: 1, other: 1 };
   settings = data.settings;
   private lastId = 0;
 
@@ -56,7 +57,7 @@ export class MockHousehold {
   }
 
   contentChanged(area: Contract.ContentArea, room: string | null = null): null {
-    this.updateId += 1;
+    this.updateIds[area === 'queue' ? 'queue' : 'other'] += 1;
     this.emit('content-changed', { area, room });
     return null;
   }

@@ -6,7 +6,7 @@ use crate::{
     soap::Service,
     store::Presets,
     types::{
-        ItemId, PlayMode, Preset, PresetContents, PresetId, PresetItem, PresetRoom, RoomId, Sound,
+        ItemId, Preset, PresetContents, PresetId, PresetItem, PresetRoom, RoomId, Sound,
         SoundChange,
     },
 };
@@ -162,16 +162,7 @@ pub async fn apply_preset(c: &SonosController, id: PresetId) -> Result<()> {
         }
     }
     if let Some((what, shuffle)) = content {
-        // Added while shuffle is on, the music would be scattered, and turning it off afterwards
-        // does not put it back in order.
-        if !what.is_stream() {
-            queue::unshuffle(c, &lead).await?;
-        }
-        queue::play(c, &lead, &what, PlayMode::Replace).await?;
-        // A stream has no order to shuffle.
-        if !what.is_stream() {
-            control::playback::set_shuffle(c, lead, shuffle).await?;
-        }
+        queue::play_now(c, &lead, &what, Some(shuffle)).await?;
     }
     if present.len() == preset.rooms.len() { Ok(()) } else { Err(Error::RoomNotFound) }
 }

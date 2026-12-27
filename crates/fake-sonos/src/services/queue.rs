@@ -3,7 +3,7 @@
 use super::{Answer, INVALID_ACTION, INVALID_ARGS, NOT_COORDINATOR};
 use crate::{
     Request,
-    state::{Entry, Household},
+    state::{Entry, Household, Player},
 };
 
 pub(super) const ACTIONS: [&str; 9] = [
@@ -18,8 +18,8 @@ pub(super) const ACTIONS: [&str; 9] = [
     "SaveQueue",
 ];
 
-/// The code for a stale `UpdateID` is not confirmed on hardware.
-const STALE_UPDATE_ID: u16 = 804;
+/// What a real speaker answers to an outdated `UpdateID`.
+const STALE_UPDATE_ID: u16 = 1028;
 const PLAYLIST_CLASS: &str = "object.container.playlistContainer";
 
 pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
@@ -71,6 +71,7 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
             }
             p.queue.drain(start - 1..start - 1 + count);
             p.queue_update_id += 1;
+            stop_when_empty(p);
             Ok(vec![("NewUpdateID", p.queue_update_id.to_string())])
         }
         "ReorderTracksInQueue" => {
@@ -106,9 +107,7 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
             let p = h.player_mut(id);
             p.queue.clear();
             p.queue_update_id += 1;
-            if p.plays_queue() {
-                (p.transport.state, p.transport.track) = ("STOPPED", 1);
-            }
+            stop_when_empty(p);
             Ok(vec![])
         }
         "SaveQueue" => {
@@ -153,11 +152,20 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
     }
 }
 
-/// In shuffle mode a real speaker puts what is added at places of its own choosing in the shown
-/// queue, and the number it answers with is not that place. Here: the middle, never the end.
+fn stop_when_empty(p: &mut Player) {
+    if p.queue.is_empty() && p.plays_queue() {
+        (p.transport.state, p.transport.track) = ("STOPPED", 1);
+    }
+}
+
+/// In shuffle mode a real speaker scatters what is added over the shown queue, songs of a playlist
+/// one by one, and the number it answers with is not such a place. Asked to play them next, it puts
+/// the first right behind the current one. The songs that were there keep their order.
 fn enqueue(h: &mut Household, r: &Request, added: Vec<Entry>) -> Answer {
     let desired: usize = r.number("DesiredFirstTrackNumberEnqueued")?;
     let next = r.flag("EnqueueAsNext")?;
+    let length = h.player(&r.player).queue.len();
+    let places: Vec<_> = (0..added.len()).map(|number| h.random(length + number + 1)).collect();
     let p = h.player_mut(&r.player);
     let playing = usize::try_from(p.transport.track).unwrap_or(0);
     let at = match desired {
@@ -169,7 +177,11 @@ fn enqueue(h: &mut Household, r: &Request, added: Vec<Entry>) -> Answer {
     let shuffled = p.transport.play_mode.starts_with("SHUFFLE");
     let mut first = at + 1;
     for (number, track) in added.into_iter().map(readdressed).enumerate() {
-        let at = if shuffled { p.queue.len() / 2 } else { at + number };
+        let at = match number {
+            0 if shuffled && next && p.plays_queue() => playing.min(p.queue.len()),
+            _ if shuffled => places[number],
+            _ => at + number,
+        };
         if number == 0 && shuffled {
             // Wrong, whatever it says.
             first = if at == 1 { 1 } else { 2 };

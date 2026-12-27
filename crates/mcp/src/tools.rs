@@ -319,6 +319,15 @@ impl Server {
         Parameters(args): Parameters<args::EditQueue>,
     ) -> Result<Json<Done>, Failure> {
         use args::QueueAction as A;
+        // Whoever names tracks does not mean all of them.
+        let names_tracks = args.item_ids.is_some()
+            || args.start.is_some()
+            || args.count.is_some()
+            || args.insert_before.is_some();
+        if matches!(args.action, A::Clear) && names_tracks {
+            let message = "\"clear\" removes every track. Use \"remove\" for some of them.";
+            return Err(invalid(message).into());
+        }
         let (c, room) = (self.controller(), self.room(&args.target).await?);
         let meant = args.item_ids.unwrap_or_default();
         // Where the named tracks are, and the update id of the queue that was checked.
@@ -342,7 +351,7 @@ impl Server {
         let read = || {
             let update_id = checked.as_ref().map(|(_, id)| *id).or(args.update_id);
             let message = "Give item_ids or update_id from get_queue, so that no other track is \
-                           changed.";
+                           meant.";
             needed(update_id, message)
         };
         let count = || -> Result<u32> {
@@ -380,7 +389,7 @@ impl Server {
                 };
                 c.remove_from_queue(room.clone(), indexes, read()?).await?;
             }
-            A::Clear => c.clear_queue(room.clone()).await?,
+            A::Clear => c.clear_queue(room.clone(), args.update_id).await?,
             A::Reorder => {
                 together()?;
                 let (first, count) = (start()?, count()?);
@@ -389,8 +398,7 @@ impl Server {
                 c.move_in_queue(room.clone(), first, count, before, read()?).await?;
             }
             A::JumpTo => {
-                let update_id = checked.as_ref().map(|(_, id)| *id).or(args.update_id);
-                c.play_queue_position(room.clone(), start()?, update_id).await?;
+                c.play_queue_position(room.clone(), start()?, Some(read()?)).await?;
             }
             A::SaveAsPlaylist => {
                 let title = needed(args.title, "Give the playlist a title.")?;
@@ -459,7 +467,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Play a favorite, playlist, station, library entry, queue entry or a link from a music service. Mode \"replace\", the default, empties the queue first.",
+        description = "Play a favorite, playlist, station, library entry, queue entry or a link from a music service. Mode \"replace\", the default, plays it now in place of the queue, and the old queue cannot be brought back. A station leaves the queue as it is.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

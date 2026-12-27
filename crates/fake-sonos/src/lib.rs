@@ -53,6 +53,23 @@ pub enum Fault {
     Refuses { action: &'static str, code: u16, times: u32 },
 }
 
+/// What happens once, at one request. See [`FakeHousehold::at`].
+pub enum Event {
+    /// Another app does something just before the speaker acts.
+    Meanwhile(Box<dyn FnOnce(&mut Household) + Send>),
+    /// The speaker refuses with this UPnP error.
+    Refuses(u16),
+    /// The speaker acts, and its answer is lost.
+    LosesAnswer,
+}
+
+/// An event, and how many requests with this action come before it.
+struct Planned {
+    action: &'static str,
+    skip: usize,
+    event: Event,
+}
+
 /// One control request, as a player received it. `args` leaves out `InstanceID`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
@@ -79,6 +96,7 @@ impl Request {
 struct Shared {
     household: Household,
     faults: HashMap<String, Fault>,
+    planned: Vec<Planned>,
     requests: Vec<Request>,
 }
 
@@ -157,6 +175,21 @@ impl FakeHousehold {
             self.stop(&id).await;
         }
         lock(&self.shared).faults.insert(id, fault);
+    }
+
+    /// Plans an event for one request from now on, after `skip` others with the same action.
+    pub fn at(&self, action: &'static str, skip: usize, event: Event) {
+        lock(&self.shared).planned.push(Planned { action, skip, event });
+    }
+
+    /// Plans something that another app does just before the speaker acts on such a request.
+    pub fn meanwhile(
+        &self,
+        action: &'static str,
+        skip: usize,
+        change: impl FnOnce(&mut Household) + Send + 'static,
+    ) {
+        self.at(action, skip, Event::Meanwhile(Box::new(change)));
     }
 
     /// Makes every room misbehave the same way.

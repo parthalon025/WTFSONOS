@@ -224,6 +224,8 @@ fn set_uri(h: &mut Household, r: &Request) -> Answer {
         state: "STOPPED",
         uri: uri.to_owned(),
         metadata: metadata.to_owned(),
+        // The mode belongs to the queue, which is still there behind a station.
+        play_mode: std::mem::take(&mut p.transport.play_mode),
         sleep_timer: std::mem::take(&mut p.transport.sleep_timer),
         ..Transport::default()
     };

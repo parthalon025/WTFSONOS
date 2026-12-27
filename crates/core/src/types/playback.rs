@@ -103,11 +103,23 @@ pub struct PlaybackSnapshot {
     pub uri_metadata: String,
     /// 1-based queue position, when `uri` is a queue.
     pub track: Option<u32>,
-    /// The address of that track, to find it again when the queue changed. Losing it only loses
-    /// that, so an older app may drop it.
+    /// The song there, to find it again when the queue changed. Losing it only loses that, so an
+    /// older app may drop it.
     #[serde(default)]
-    pub track_uri: Option<String>,
+    pub place: Option<QueuePlace>,
     pub position_seconds: Option<u32>,
     pub volume: u8,
     pub muted: bool,
+}
+
+/// A place in a queue that others can edit meanwhile: the song there says where it went, and the
+/// songs next to it tell copies apart. Only `controller/library/queue.rs` makes and reads it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuePlace {
+    /// 1-based, when it was noted.
+    pub track: u32,
+    pub song: String,
+    pub previous: Option<String>,
+    pub next: Option<String>,
 }

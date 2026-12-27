@@ -147,7 +147,7 @@ async fn the_queue_is_read_in_pages_and_edited() {
     s.c.remove_from_queue(workshop.clone(), vec![3, 0, 1, 1], update_id).await.unwrap();
     assert_eq!(s.queue(WORKSHOP), ["Track 2"]);
 
-    s.c.clear_queue(workshop).await.unwrap();
+    s.c.clear_queue(workshop, None).await.unwrap();
     assert!(s.queue(WORKSHOP).is_empty());
 }
 
@@ -194,7 +194,7 @@ async fn a_queue_entry_plays_until_the_queue_changes() {
     s.c.play_item(workshop.clone(), third.clone(), PlayMode::Add).await.unwrap();
     assert_eq!(s.queue(WORKSHOP).last().unwrap(), "Track 3");
 
-    s.c.clear_queue(workshop.clone()).await.unwrap();
+    s.c.clear_queue(workshop.clone(), None).await.unwrap();
     let gone = s.c.play_item(workshop, third, PlayMode::Replace).await;
     assert_eq!(gone, Err(Error::ItemNotFound));
 }

@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 
 use rmcp::{
     RoleClient, ServiceExt,
@@ -17,8 +17,10 @@ use tokio::{
     time::timeout,
 };
 use wtfsonos_core::{
+    Caller, Controller, ControllerConfig, SonosController,
+    discovery::StaticDiscovery,
     store::{Presets, Store},
-    types::{Preset, PresetContents, PresetRoom, RoomId, Settings},
+    types::{PlayMode, Preset, PresetContents, PresetRoom, RoomId, Settings},
 };
 use wtfsonos_fake::{FakeHousehold, rooms::*};
 
@@ -413,7 +415,9 @@ async fn music_is_browsed_played_and_queued() {
     let reorder = json!({"action": "reorder", "item_ids": last, "insert_before": 1});
     s.ok("edit_queue", edit(reorder)).await;
     assert_eq!(titles(), ["Track 4", "Track 1"]);
-    s.ok("edit_queue", edit(json!({"action": "jump_to", "start": 2}))).await;
+    let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
+    let jump = json!({"action": "jump_to", "start": 2, "update_id": queue["updateId"]});
+    s.ok("edit_queue", edit(jump)).await;
     assert_eq!(s.fake.state().primary(WORKSHOP).transport.track, 2);
     let saved = s.ok("edit_queue", edit(json!({"action": "save_as_playlist", "title": "Kept"})));
     assert_eq!(saved.await["item"]["title"], "Kept");
@@ -443,6 +447,8 @@ async fn a_shuffled_queue_is_not_edited_by_an_old_reading_and_a_short_save_is_to
     let s = setup().await;
     s.fake.state().primary_mut(WORKSHOP).transport.play_mode = "SHUFFLE".to_owned();
     s.fake.state().save_drops = 1;
+    // The added song lands ahead of the last one.
+    s.fake.state().scatter = 2;
     let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
     let last = [&queue["tracks"][3]["id"]];
     let tracks = json!({"source": "library", "container_id": "A:TRACKS"});
@@ -458,6 +464,96 @@ async fn a_shuffled_queue_is_not_edited_by_an_old_reading_and_a_short_save_is_to
     let saved = s.ok("edit_queue", save).await;
     let told = saved["done"].as_str().unwrap();
     assert!(told.contains("1 of 5 songs were left out"), "{told}");
+}
+
+#[tokio::test]
+async fn a_queue_is_cleared_only_when_all_of_it_is_meant() {
+    let s = setup().await;
+    let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
+    let left = || s.fake.state().primary(WORKSHOP).queue.len();
+    let clear = |mut arguments: Value| {
+        arguments["target"] = json!(WORKSHOP);
+        arguments["action"] = json!("clear");
+        arguments
+    };
+    let one = [&queue["tracks"][1]["id"]];
+    for named in [json!({"item_ids": one}), json!({"start": 2}), json!({"start": 2, "count": 1})] {
+        let error = s.fails("edit_queue", clear(named)).await;
+        assert!(error.contains("removes every track"), "{error}");
+    }
+    s.fake.state().primary_mut(WORKSHOP).queue_update_id += 1;
+    let error = s.fails("edit_queue", clear(json!({"update_id": queue["updateId"]}))).await;
+    assert!(error.contains("changed"), "{error}");
+    assert_eq!(left(), 4);
+    let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
+    s.ok("edit_queue", clear(json!({"update_id": queue["updateId"]}))).await;
+    assert_eq!(left(), 0);
+}
+
+#[tokio::test]
+async fn a_jump_names_the_track_or_the_queue_it_is_meant_for() {
+    let s = setup().await;
+    let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
+    let jump = |mut arguments: Value| {
+        arguments["target"] = json!(WORKSHOP);
+        arguments["action"] = json!("jump_to");
+        arguments
+    };
+    let error = s.fails("edit_queue", jump(json!({"start": 3}))).await;
+    assert!(error.contains("item_ids or update_id"), "{error}");
+    s.fake.state().primary_mut(WORKSHOP).queue_update_id += 1;
+    let old = json!({"start": 3, "update_id": queue["updateId"]});
+    assert!(s.fails("edit_queue", jump(old)).await.contains("changed"));
+    s.assert_nothing_sent();
+    let third = [&queue["tracks"][2]["id"]];
+    s.ok("edit_queue", jump(json!({"item_ids": third}))).await;
+    assert_eq!(s.fake.state().primary(WORKSHOP).transport.track, 3);
+}
+
+impl Setup {
+    /// What the window uses: another process than the server, with the same data folder.
+    fn window(&self) -> SonosController {
+        SonosController::new(ControllerConfig {
+            caller: Caller::Person,
+            store: self.store.clone(),
+            discovery: Arc::new(StaticDiscovery(self.fake.addresses())),
+            clips: None,
+            timeout: Duration::from_secs(5),
+        })
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_window_and_an_assistant_take_turns_with_a_queue() {
+    let s = setup().await;
+    let window = s.window();
+    for _ in 0..5 {
+        s.fake.state().primary_mut(WORKSHOP).transport.play_mode = "SHUFFLE".to_owned();
+        let (by_window, _) = tokio::join!(
+            window.play_item(s.room(WORKSHOP), "SQ:1".into(), PlayMode::Replace),
+            s.ok("play_item", json!({"target": WORKSHOP, "item_id": "SQ:1"})),
+        );
+        by_window.unwrap();
+        assert_eq!(s.fake.state().primary(WORKSHOP).queue.len(), 2);
+        assert_eq!(s.fake.state().primary(WORKSHOP).transport.state, "PLAYING");
+    }
+}
+
+#[tokio::test]
+async fn the_window_and_an_assistant_add_a_favorite_once() {
+    for _ in 0..3 {
+        let s = setup().await;
+        let window = s.window();
+        let (by_window, _) = tokio::join!(
+            window.add_favorite("SQ:1".into()),
+            s.ok("manage_playlists", json!({"action": "add_favorite", "item_id": "SQ:1"})),
+        );
+        by_window.unwrap();
+        let state = s.fake.state();
+        let added = state.entries.iter().filter(|e| e.parent == "FV:2" && e.title == "Morning");
+        assert_eq!(added.count(), 1);
+    }
 }
 
 #[tokio::test]

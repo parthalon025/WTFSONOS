@@ -99,11 +99,27 @@ Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in
 
 ### What real speakers do with lists
 
-- **In shuffle mode `AddURIToQueue` puts the track anywhere** in the shown queue, and `FirstTrackNumberEnqueued` does not say where. `library/queue.rs` reads the queue before and after an addition to find what is new, and only then moves, removes or seeks. Never act on the returned number.
+- **In shuffle mode `AddURIToQueue` scatters the songs**, those of a playlist one by one, and `FirstTrackNumberEnqueued` does not say where. With `EnqueueAsNext` the first lands right behind the current song and the others anywhere. The songs that were there keep their order. Never act on the returned number.
+- **An outdated `UpdateID` is refused with error 1028**, which is `Error::ListChanged`. An addition takes no `UpdateID`.
+- **A move in shuffle mode acts on the shown order and stays.** Whether switching shuffle off and on reorders the queue is not known, so nothing relies on it for a queue that is kept.
 - **A queued track can get another address** (`x-sonos-http` becomes `x-sonosapi-hls-static`). Compare tracks with `items::song`, the id inside the address.
 - **An edit by position names the song too.** Item ids carry the place and the song; `edit_queue` and `delete_saved_item` check them, or an `updateId`, before anything changes.
-- **A new or removed favorite is listed only after some seconds.** `library/favorites.rs` waits for it with a limit, shows the change as made meanwhile (`History::favorite_changes`, shared with the MCP processes) and does not add twice.
+- **A new or removed favorite is listed only after some seconds.** `library/favorites.rs` waits for it with a limit, shows the change as made meanwhile (`History::favorite_changes`, shared with the MCP processes) and does not add twice. Once the list shows the change, only the list counts.
 - **`SaveQueue` can leave songs out** (134 were saved as 130). Never use a saved playlist as the only copy of a queue; say how many were left out.
+
+### Editing a queue
+
+Everything that edits a queue is in `library/queue.rs`, under these rules:
+
+- **One edit at a time.** `turn` is a lock on a file in the data folder, one for each coordinator, so it also holds between the window and the MCP processes. Favorites use the same kind of lock. In the interface, `run` in `state.tsx` sends a command of `ONCE` only once while it runs.
+- **Every removal and move carries the `UpdateID` of the queue it was planned on.** A move does not return the new id: the part of the queue that the next move is about is read again and compared. Anything unexpected ends the edit.
+- **Requests go to `To::Room(lead)`**, not to whoever leads by now. A room that lost the lead refuses them, and no other queue is touched.
+- **What was added is found by comparing the queue before and after**, as a sequence on both sides of the current song (`library/order.rs`). Songs can be in a queue more than once, so never look for "the song".
+- **"Replace" adds first.** When the old songs are still one block, they go in one request. Otherwise the whole queue goes and the music is added again. An error says what the queue holds then (`Error::Unfinished`).
+- **A lost answer to an addition** is settled by reading the list (`add_once`). Never tell a person to add again before that.
+- **The place to return to after radio is a song** with its neighbours (`QueuePlace`), not a number.
+
+Removing a whole queue with `RemoveTrackRangeFromQueue` is not confirmed on real speakers. It is tried first because `RemoveAllTracksFromQueue` takes no `UpdateID`; that one follows when a speaker refuses the range.
 
 ### Limits on assistants
 
@@ -128,7 +144,7 @@ Three things it cannot see, which the lanes must handle and test:
 | Document | Holds |
 |---|---|
 | `Settings` | The user's choices |
-| `Presets`, `History` | Presets; played items, searches and each queue's last track |
+| `Presets`, `History` | Presets; played items, searches and each queue's last song |
 | `LastSystem` | The last known rooms and where they answered. `get_system` writes it, `get_cached_system` and discovery read it. |
 | `PcAudioRestore` | What to put back: output names, the default output, and one entry for each room that PC sound took. **Write it before changing Windows.** |
 
@@ -196,7 +212,6 @@ These calls are written but offered nowhere, because no real speaker has confirm
 
 - **A clip of our own through the clip service** (`clipType` `CUSTOM`). Spoken text is therefore played the other way, with the music put back afterwards. The built-in chime does use the service.
 - **A favorite of anything but a saved playlist or a song from Apple Music.** `add_favorite` and `add_playing_to_favorites` refuse the rest, and `Item.favoritable` says what is offered. Albums and radio stations are issue 6. Songs of other services need their metadata confirmed first.
-- **Moving tracks of a queue that is in shuffle mode.** "Play next" adds and then moves the track behind the current one, which assumes that a move keeps the place asked for.
 
 ## Lanes and file ownership
 
@@ -246,9 +261,10 @@ Our pages come before those of Tauri's template and end the program themselves, 
 - `fake.state()` arranges and checks speakers. Do not hold it across an `await`.
 - `fake.commands()` is what the speakers were told, in order.
 - `fake.break_room(room, Fault::…)` and `fake.heal(room)` switch faults: offline, UPnP off, slow, hangs up, garbage, or a chosen UPnP error.
+- `fake.at(action, skip, Event::…)` plans one event for a request: a refusal, a lost answer, or with `fake.meanwhile` something another app does just before it.
 - `fake.move_room(room)` changes a speaker's address.
 
-The fake does not use the core, so it cannot repeat the core's mistakes. Where hardware behaviour is not confirmed, the fake is a guess, such as the error for an outdated `UpdateID` (804 here).
+The fake does not use the core, so it cannot repeat the core's mistakes. Where hardware behaviour is not confirmed, the fake is a guess, such as that the play mode stays with the queue while a station plays.
 
 **Real speakers are out of reach.** `.cargo/config.toml` sets `WTFSONOS_LOOPBACK_ONLY=1` for everything cargo starts, and the SOAP client then refuses any address outside 127.0.0.1. Never set it to 0 in a test.
 

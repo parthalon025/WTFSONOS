@@ -107,8 +107,8 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
   /** What an item adds to a queue or playlist. */
   const tracksOf = (entry: Item): Item[] => contents.get(entry.id) ?? library[entry.id] ?? [entry];
 
-  const checkUpdateId = (updateId: number) => {
-    if (updateId !== h.updateId) {
+  const checkUpdateId = (list: keyof typeof h.updateIds, updateId: number) => {
+    if (updateId !== h.updateIds[list]) {
       fail('listChanged', 'The list changed while you were editing it.', 'Refresh and try again.');
     }
   };
@@ -155,25 +155,26 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
   };
 
   return {
-    get_queue: ({ room, offset, limit }) => page(h.queue(room), offset, limit, h.updateId),
+    get_queue: ({ room, offset, limit }) => page(h.queue(room), offset, limit, h.updateIds.queue),
     play_item: ({ room, item, mode }) => play(room, find(item), mode),
     play_queue_position: ({ room, index, updateId }) => {
-      if (updateId !== null) checkUpdateId(updateId);
+      if (updateId !== null) checkUpdateId('queue', updateId);
       h.playFromQueue(room, index);
       return h.changed();
     },
     remove_from_queue: ({ room, indexes, updateId }) => {
-      checkUpdateId(updateId);
+      checkUpdateId('queue', updateId);
       const kept = h.queue(room).filter((_, index) => !indexes.includes(index));
       h.queues.set(h.group(room).coordinator, kept);
       return h.contentChanged('queue', room);
     },
     move_in_queue: ({ room, start, count, insertBefore, updateId }) => {
-      checkUpdateId(updateId);
+      checkUpdateId('queue', updateId);
       move(h.queue(room), start, count, insertBefore);
       return h.contentChanged('queue', room);
     },
-    clear_queue: ({ room }) => {
+    clear_queue: ({ room, updateId }) => {
+      if (updateId !== null) checkUpdateId('queue', updateId);
       const group = h.group(room);
       h.queues.set(group.coordinator, []);
       if (group.playback.source.kind === 'queue') group.playback = structuredClone(data.silence);
@@ -186,14 +187,14 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
     },
 
     list_playlists: () => [...playlists],
-    get_playlist: ({ playlist: id, offset, limit }) => page(playlist(id), offset, limit, h.updateId),
+    get_playlist: ({ playlist: id, offset, limit }) => page(playlist(id), offset, limit, h.updateIds.other),
     create_playlist: ({ title }) => newPlaylist(title, []),
     add_to_playlist: ({ playlist: id, item }) => {
       playlist(id).push(...tracksOf(find(item)));
       return h.contentChanged('playlists');
     },
     remove_from_playlist: ({ playlist: id, indexes, updateId }) => {
-      checkUpdateId(updateId);
+      checkUpdateId('other', updateId);
       contents.set(
         id,
         playlist(id).filter((_, index) => !indexes.includes(index)),
@@ -201,7 +202,7 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
       return h.contentChanged('playlists');
     },
     move_in_playlist: ({ playlist: id, from, to, updateId }) => {
-      checkUpdateId(updateId);
+      checkUpdateId('other', updateId);
       move(playlist(id), from, 1, to > from ? to + 1 : to);
       return h.contentChanged('playlists');
     },
@@ -254,13 +255,13 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
     },
 
     browse_library: ({ container, offset, limit }) =>
-      page(library[container ?? ''] ?? notFound(), offset, limit, h.updateId),
+      page(library[container ?? ''] ?? notFound(), offset, limit, h.updateIds.other),
     search_library: ({ category, query, offset, limit }) => {
       searches = [query, ...searches.filter((words) => words !== query)];
       const found = (library[CATEGORY_FOLDERS[category]] ?? []).filter((entry) =>
         entry.title.toLowerCase().includes(query.toLowerCase()),
       );
-      return page(found, offset, limit, h.updateId);
+      return page(found, offset, limit, h.updateIds.other);
     },
     get_library_index: ({ container }) => {
       const seen = new Map<string, number>();
