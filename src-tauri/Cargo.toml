@@ -28,6 +28,7 @@ tauri-plugin-global-shortcut.workspace = true
 tauri-plugin-single-instance.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+windows-registry.workspace = true
 wtfsonos-core.workspace = true
 wtfsonos-mcp.workspace = true
 wtfsonos-pc-audio.workspace = true
@@ -42,7 +43,6 @@ windows = { workspace = true, features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
-windows-registry = "0.6.1"
 
 [dev-dependencies]
 tauri = { workspace = true, features = ["test"] }

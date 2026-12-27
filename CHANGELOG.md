@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+The first version, 0.1.0.
+
+### Added
+
+- Tray app for Windows 11 with a flyout beside the clock, a full window and a mini player.
+- Speaker discovery on the local network, and adding a speaker by address.
+- Rooms and groups, playback, volume with per-speaker limits and locks, sound settings, and the settings of each speaker.
+- Queue, Sonos playlists, favorites, saved radio, the music library, share links, alarms, presets, history and announcements.
+- PC sound: a Windows output that plays in a Sonos room.
+- A local MCP server for AI assistants, with a volume cap they cannot change.
+- Per-user installer that needs no administrator rights, and an uninstall that restores what the app changed.
+
+[Unreleased]: https://github.com/parthalon025/WTFSONOS/commits/main

@@ -36,9 +36,17 @@
     "copyright": "Unofficial. Not affiliated with Sonos, Inc.",
     "category": "Music",
     "shortDescription": "An unofficial Sonos controller for the Windows 11 tray",
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt"
+    },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
-      "nsis": { "installMode": "currentUser", "installerIcon": "../assets/icon/wtfs.ico" }
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "../assets/icon/wtfs.ico",
+        "installerHooks": "installer/hooks.nsh"
+      }
     }
   }
 }
