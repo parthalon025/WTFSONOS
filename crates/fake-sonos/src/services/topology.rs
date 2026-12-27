@@ -75,8 +75,13 @@ fn member(h: &Household, primary: &Player) -> String {
 }
 
 fn attributes(p: &Player) -> String {
+    // The Arc Ultra has a voice assistant set up, and its microphone is on.
+    let microphone =
+        if p.model.number == "S45" { " VoiceConfigState=\"2\" MicEnabled=\"1\"" } else { "" };
+    // A speaker that is no part of any room, such as a Sub that is not bonded, stays hidden.
+    let hidden = if p.is_primary() && p.model.number == "S36" { " Invisible=\"1\"" } else { "" };
     format!(
-        "UUID=\"{}\" Location=\"{}\" ZoneName=\"{}\" Icon=\"\" Configuration=\"1\" SoftwareVersion=\"99.9-99999\" BootSeq=\"1\" WirelessMode=\"1\" EthLink=\"0\"",
+        "UUID=\"{}\" Location=\"{}\" ZoneName=\"{}\" Icon=\"\" Configuration=\"1\" SoftwareVersion=\"99.9-99999\" BootSeq=\"1\" WirelessMode=\"1\" EthLink=\"0\"{microphone}{hidden}",
         p.id,
         p.location(),
         escape(&p.name)

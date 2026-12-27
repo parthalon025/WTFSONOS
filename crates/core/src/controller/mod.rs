@@ -83,6 +83,7 @@ pub struct ControllerConfig {
 pub struct SonosController {
     pub(crate) household: Household,
     pub(crate) store: Store,
+    pub(crate) cache: control::Cache,
     #[expect(dead_code, reason = "used by library::announcements once it is written")]
     pub(crate) clips: Option<Arc<dyn ClipHost>>,
 }
@@ -91,6 +92,7 @@ impl SonosController {
     pub fn new(config: ControllerConfig) -> Result<Self> {
         let ControllerConfig { caller, store, discovery, clips, timeout } = config;
         let soap = SoapClient::new(timeout)?;
-        Ok(Self { household: Household::new(soap, discovery, store.clone(), caller), store, clips })
+        let household = Household::new(soap, discovery, store.clone(), caller);
+        Ok(Self { household, store, cache: control::Cache::default(), clips })
     }
 }

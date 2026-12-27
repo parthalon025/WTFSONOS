@@ -4,6 +4,7 @@
 use std::{
     fs::{self, File, TryLockError},
     io::{self, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -71,6 +72,8 @@ impl Document for History {
 #[serde(default, rename_all = "camelCase")]
 pub struct LastSystem {
     pub system: Option<System>,
+    /// Where those rooms answered, so that discovery can ask them again.
+    pub addresses: Vec<SocketAddr>,
 }
 
 impl Document for LastSystem {

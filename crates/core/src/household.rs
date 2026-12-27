@@ -5,6 +5,7 @@ use std::{
     borrow::Cow,
     net::SocketAddr,
     sync::{Arc, PoisonError, RwLock},
+    time::{Duration, Instant},
 };
 
 use tokio::{sync::Mutex, task::JoinSet};
@@ -17,6 +18,10 @@ use crate::{
     topology::Topology,
     types::{AssistantSettings, PlayerId, RoomId, Settings},
 };
+
+/// How long a group command trusts the last read. A speaker that has since left a group would
+/// otherwise let the command act on the old group without any error.
+const TRUSTED_FOR: Duration = Duration::from_secs(5);
 
 /// Who is giving the commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +51,7 @@ pub struct Household {
     store: Store,
     caller: Caller,
     topology: RwLock<Option<Arc<Topology>>>,
+    read_at: RwLock<Option<Instant>>,
     refreshing: Mutex<()>,
 }
 
@@ -62,6 +68,7 @@ impl Household {
             store,
             caller,
             topology: RwLock::new(None),
+            read_at: RwLock::new(None),
             refreshing: Mutex::new(()),
         }
     }
@@ -79,6 +86,32 @@ impl Household {
         self.refresh_since(self.known()).await
     }
 
+    /// Reads the topology from these speakers and keeps it.
+    pub async fn read_from(&self, addresses: &[SocketAddr]) -> Result<Arc<Topology>> {
+        let _guard = self.refreshing.lock().await;
+        let topology = self.read_topology(addresses).await?;
+        Ok(self.keep(topology))
+    }
+
+    /// Searches the network again, then reads the topology.
+    pub async fn search(&self) -> Result<Arc<Topology>> {
+        let mut addresses = self.discovery.find().await?;
+        if let Some(known) = self.known() {
+            addresses.extend(known.rooms().map(|r| r.primary().address));
+        }
+        addresses.sort_unstable();
+        addresses.dedup();
+        self.read_from(&addresses).await
+    }
+
+    /// The limits on an assistant, read now. `None` for a person.
+    pub fn assistant_limits(&self) -> Result<Option<AssistantSettings>> {
+        match self.caller {
+            Caller::Person => Ok(None),
+            Caller::Assistant => Ok(Some(self.store.read::<Settings>()?.assistant)),
+        }
+    }
+
     /// Sends one action. If the topology turns out to be stale, reads it again and retries once.
     pub async fn call(
         &self,
@@ -91,7 +124,16 @@ impl Household {
         let args: Vec<(&str, &str)> = args.iter().map(|(n, v)| (*n, v.as_ref())).collect();
         let send = |address| self.soap.call(address, service, action, &args);
 
-        let topology = self.topology().await?;
+        let mut topology = self.topology().await?;
+        let old = self
+            .read_at
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none_or(|at| at.elapsed() >= TRUSTED_FOR);
+        if old && matches!(to, To::Coordinator(_)) {
+            // A failure here shows up again, and better explained, when the request is sent.
+            topology = self.refresh().await.unwrap_or(topology);
+        }
         let addresses = addresses(&topology, to);
         let mut failure = match &addresses {
             // The room may have appeared since the last read.
@@ -149,9 +191,14 @@ impl Household {
             Err(Error::UpnpDisabled) => return Err(Error::UpnpDisabled),
             Err(_) => self.read_topology(&self.discovery.find().await?).await?,
         };
+        Ok(self.keep(topology))
+    }
+
+    fn keep(&self, topology: Topology) -> Arc<Topology> {
         let topology = Arc::new(topology);
         *self.topology.write().unwrap_or_else(PoisonError::into_inner) = Some(topology.clone());
-        Ok(topology)
+        *self.read_at.write().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        topology
     }
 
     /// Asks every address at once and takes the first good answer.
@@ -209,6 +256,12 @@ impl Household {
             "SetOutputFixed" => return refuse("change the output level"),
             "SetEQ" if args.contains(&("EQType", "VolumeScalingFactor")) => {
                 return refuse("change the volume limit");
+            }
+            // LF and RF are the balance, in percent of the volume, which stays capped.
+            "SetVolume"
+                if args.contains(&("Channel", "LF")) || args.contains(&("Channel", "RF")) =>
+            {
+                return Ok(borrowed.collect());
             }
             "SetVolume" | "SetGroupVolume" => "DesiredVolume",
             "SetAutoplayVolume" | "CreateAlarm" | "UpdateAlarm" => "Volume",
