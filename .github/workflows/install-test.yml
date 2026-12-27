@@ -14,9 +14,13 @@ env:
   RUSTUP_TOOLCHAIN: '1.92'
 
 jobs:
-  install:
+  # The older version is what the update case starts from.
+  build:
+    strategy:
+      matrix:
+        installer: [new, old]
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,23 +31,48 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: rustup toolchain install 1.92 --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: install-${{ matrix.installer }}-${{ hashFiles('Cargo.lock') }}
       - run: npm ci
         working-directory: ui
-      - run: node src-tauri/installer/build.mjs --ci -- --locked
-      - name: Keep this installer and build an older version to update from
+      - if: matrix.installer == 'old'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory installers | Out-Null
-          Move-Item target/release/bundle/nsis/*-setup.exe installers/new-setup.exe
           (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]+"', 'version = "0.0.1"' | Set-Content Cargo.toml -NoNewline
           npm --prefix ui version 0.0.1 --no-git-tag-version
-          node src-tauri/installer/build.mjs --ci
+          cargo update --workspace
+      - shell: pwsh
+        run: |
+          Remove-Item target/release/bundle -Recurse -ErrorAction Ignore
+          node src-tauri/installer/build.mjs --ci -- --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Move-Item target/release/bundle/nsis/*-setup.exe installers/old-setup.exe
-      - run: node src-tauri/installer/acceptance.mjs cases installers/new-setup.exe installers/old-setup.exe
+          Move-Item target/release/bundle/nsis/*-setup.exe ${{ matrix.installer }}-setup.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
-          name: installers
-          path: installers
+          name: ${{ matrix.installer }}-setup
+          path: ${{ matrix.installer }}-setup.exe
+          if-no-files-found: error
           retention-days: 7
+
+  install:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: installers
+          merge-multiple: true
+      - run: node src-tauri/installer/acceptance.mjs cases installers/new-setup.exe installers/old-setup.exe
