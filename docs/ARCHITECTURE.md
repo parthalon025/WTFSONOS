@@ -18,13 +18,14 @@ crates/core          Every speaker command. No Windows code, no interface code.
 crates/fake-sonos    A pretend household on 127.0.0.1. Tests only.
 ```
 
-The program has three start modes, chosen in `src-tauri/src/lib.rs` before any window or single-instance code:
+The program has four start modes, chosen in `src-tauri/src/lib.rs` before any window or single-instance code:
 
 | Command | Mode |
 |---|---|
 | `wtfsonos.exe` | Tray app |
 | `wtfsonos.exe mcp` | MCP over standard input and output. A separate process for each client. |
 | `wtfsonos.exe --uninstall-cleanup` | Undo every change to Windows |
+| `wtfsonos.exe --finish-update` | Install a new version while the app is closed. See "Updates". |
 
 ### Inside the core
 
@@ -53,6 +54,7 @@ The program has three start modes, chosen in `src-tauri/src/lib.rs` before any w
 | `actions.rs`, `media.rs` | Hotkeys, media keys and the Windows media panel. A failure opens the flyout and says why |
 | `log.rs` | Warnings, in `logs/` in the data folder. The diagnostics page shows the end of it |
 | `art.rs` | The `art` address |
+| `updates/` | Automatic updates. See "Updates" |
 | `desktop.rs` | The `Desktop` trait: every change to Windows outside our windows. Tests use a pretend one. |
 
 ## The contract
@@ -122,6 +124,8 @@ Three things it cannot see, which the lanes must handle and test:
 | `LastSystem` | The last known rooms and where they answered. `get_system` writes it, `get_cached_system` and discovery read it. |
 | `PcAudioRestore` | What to put back: output names, the default output, and one entry for each room that PC sound took. **Write it before changing Windows.** |
 
+`updates.json` holds the version that did not work here. Only `updates/trial.rs` uses it, and it starts again by itself when it is damaged.
+
 ### Events
 
 Names are constants in `events.rs`. The shell sends them.
@@ -134,6 +138,7 @@ Names are constants in `events.rs`. The shell sends them.
 | `settings-changed` | A setting was saved |
 | `pc-audio-changed` | `LocalPcAudio::changes` fired |
 | `action-failed` | A hotkey, media key or tray command failed (a report) |
+| `update-changed` | A new version was found, or something happened to it |
 | `navigate` | The tray menu asked for a page. Sent to the full window only. |
 
 The poller calls `get_system`, sends the event if it differs, then calls `Controller::maintain`, which holds locked volumes and records history. It reads again right after every command that changes a speaker, and drops a read that overlapped one, so that a button never jumps back. A new command that changes a list needs a line in `lists_changed_by` in `speaker_commands.rs`.
@@ -154,6 +159,22 @@ The tray app calls `pc_audio::start`. The MCP server is another process, so it c
 
 `crates/pc-audio/src/engine.rs` decides when a room plays PC sound. A room in a group plays it with the whole group, and the interface names the rooms first. With `only_this_room` it leaves the group and joins it again afterwards. An announcement's address counts as neither ours nor a person's: the engine waits until it is over. Afterwards no room that heard the sound may keep our address, whoever leads the group by then. When a person starts something else in the room, it stays theirs until the output is selected or used anew. Call `stop` before the app quits, so that the room gets its music back; otherwise the next start puts back the source, without music. No automatic test changes Windows: run `cargo test -p wtfsonos-pc-audio -- --ignored windows:: speech::` by hand to read this PC's real outputs.
 
+### Updates
+
+`src-tauri/src/updates/` looks once a day and installs when nobody uses the app. `tauri-plugin-updater` asks GitHub, downloads and checks the signature. We do not use its `install`, which ends the app and leaves nobody to see whether the new version starts:
+
+1. The app copies its program and data files to `%LOCALAPPDATA%\<app id>\updates`, starts a copy of itself from there, the guard, and ends.
+2. The guard waits until no process runs the installed program, and runs the installer with `/S /UPDATE`.
+3. It starts the new version and waits up to 90 seconds for the file `started` with the new version number. The app writes it when its interface has sent a first command, so the program, its window and its page work. **Every version must go on writing this file in the same way**: the version before it waits for it.
+4. Without the file, the guard ends the new version, puts the saved program back, corrects the version that Windows lists, puts back data files that the old version cannot read, notes the failed version and starts the old one.
+
+If the PC loses power between steps 2 and 4, nobody goes back. Running an installer again repairs that.
+
+- An assistant is connected while another process runs our program file. This needs no word from the MCP server, so it also counts servers of an older version.
+- A copy updates itself only when Tauri packed it into an installer, it runs from the folder that Windows lists, and `plugins.updater.pubkey` is set. Any other copy is only told.
+- `WTFSONOS_LOOPBACK_ONLY=1` switches the whole thing off. `tests/updates.rs` uses a release server on 127.0.0.1 and stand-ins for the installer and the program (`examples/stand_in.rs`). No signing key is in the repository: the tests use the public test data of the updater plugin and of minisign.
+- A file that the installer puts beside the program must be in `BESIDE` in `trial.rs`. A test checks it.
+
 ### Assistants
 
 `crates/mcp/src/clients.rs` writes two servers into the files of AI clients: this app, and Sonos 27mcp, the official server, which this app never calls itself. A preview holds only the entries that change, because the rest of a file can hold keys of other servers. The uninstall removes a Sonos entry only when this app added it, and deletes the copies of the files.
@@ -167,7 +188,7 @@ These calls are written but offered nowhere, because no real speaker has confirm
 
 ### Not built yet
 
-Issue 1 also describes automatic updates with a way back (stories 59 to 62), an install that survives an interruption (73), and the "We are breaking up" uninstall window (75 and 76).
+Issue 1 also describes an install that survives an interruption (73), and the "We are breaking up" uninstall window (75 and 76).
 
 ## Lanes and file ownership
 
@@ -180,6 +201,7 @@ Edit only your own files. For anything else, make the smallest change that works
 | pc-audio | `crates/pc-audio/` |
 | mcp | `crates/mcp/` |
 | shell | `src-tauri/`, except the installer files |
+| updates | `src-tauri/src/updates/`, `src-tauri/tests/updates.rs`, `src-tauri/examples/stand_in.rs`, `ui/src/views/updates.tsx`, `scripts/release-manifest*.mjs`, `.github/workflows/release.yml`, `SECURITY.md` |
 | installer | `src-tauri/src/cleanup.rs`, `src-tauri/installer/` (new), the `bundle` part of `tauri.conf.json` |
 | ui | `ui/`, except `ui/src/contract/bindings.ts` (generated) |
 
@@ -227,7 +249,7 @@ node scripts/check.mjs --update-bindings  rewrite bindings.ts
 |---|---|
 | rust | `cargo fmt --check`, clippy with warnings denied, all Rust tests, which include the check that `bindings.ts` is current |
 | ui | types, ESLint, Prettier, Vitest, token lint, and a check of layout and high contrast in the installed Edge or Chrome |
-| repo | private-data scan, its tests, and the tests of the installer's decision and of the acceptance comparison |
+| repo | private-data scan, its tests, and the tests of the release manifest, of the installer's decision and of the acceptance comparison |
 
 Use the script rather than plain `cargo` in Git Bash: Git's own `link` program hides the one Rust needs, and the script works around it. In PowerShell plain `cargo` works. Set `CARGO_TARGET_DIR` to a folder of your own when several lanes build at once.
 

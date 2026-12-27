@@ -23,6 +23,8 @@ events! {
     PC_AUDIO_CHANGED = "pc-audio-changed": PcAudioStatus;
     /// A hotkey, a media key or the tray menu could not do what it was asked.
     ACTION_FAILED = "action-failed": ErrorReport;
+    /// A new version was found, or something happened to it.
+    UPDATE_CHANGED = "update-changed": UpdateStatus;
     /// The tray menu asked for a page.
     NAVIGATE = "navigate": AppPage;
 }

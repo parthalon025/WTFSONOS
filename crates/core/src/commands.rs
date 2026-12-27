@@ -234,6 +234,7 @@ macro_rules! with_app_commands {
                 /// Start damaged files again from their defaults. The damaged ones are set aside.
                 repair_saved_data() -> ();
                 open_external_page(page: ExternalPage) -> ();
+                get_update_status() -> UpdateStatus;
             }
         }
     };

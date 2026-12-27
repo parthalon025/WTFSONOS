@@ -12,7 +12,7 @@ use wtfsonos_mcp::clients::{Clients, UserFolders};
 pub use crate::app_commands::restore_windows_settings;
 use crate::{
     AppState, MINIMIZED, app_commands, art, desktop::WindowsDesktop, log, poller, speaker_commands,
-    state, window,
+    state, updates, window,
 };
 
 pub fn run(minimized: bool) -> Result<()> {
@@ -58,6 +58,7 @@ pub fn context<R: Runtime>() -> Context<R> {
 /// Everything the real app and the tests share. The caller adds the [`AppState`].
 pub fn build<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(commands())
         .register_asynchronous_uri_scheme_protocol(art::SCHEME, art::respond)
         .on_window_event(window::on_event)
@@ -96,6 +97,7 @@ fn start<R: Runtime>(app: &AppHandle<R>, store: Store) -> Result<()> {
 
     start_background(app);
     async_runtime::spawn(serve_assistants(app.clone()));
+    async_runtime::spawn(updates::start(app.clone()));
     let app = app.clone();
     async_runtime::spawn(async move { restore_windows_settings(&app).await });
     Ok(())
@@ -127,6 +129,9 @@ fn open_flyout<R: Runtime>(app: &AppHandle<R>) {
 fn commands<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     let (speakers, app) = (speaker_commands::handler(), app_commands::handler());
     move |invoke| {
+        if let Some(state) = invoke.message.webview_ref().try_state::<AppState>() {
+            state.updates.interface_works();
+        }
         if speaker_commands::NAMES.contains(&invoke.message.command()) {
             speakers(invoke)
         } else {

@@ -7,6 +7,32 @@ contract! {
         pub data_folder: String,
     }
 
+    /// Payload of the `update-changed` event.
+    #[derive(Eq, Default)]
+    pub struct UpdateStatus {
+        pub state: UpdateState,
+        /// What went wrong with the last check or update, in plain words.
+        pub problem: Option<String>,
+    }
+
+    #[derive(Eq, Default)]
+    #[serde(tag = "kind")]
+    pub enum UpdateState {
+        /// Automatic updates are switched off.
+        Off,
+        /// No check has been answered yet.
+        #[default]
+        Unknown,
+        /// There is no newer version.
+        Current,
+        /// It installs itself when the app is idle.
+        Waiting { version: String },
+        Installing { version: String },
+        /// It is not installed by itself: this copy was not made by the installer, or the version
+        /// already failed here.
+        Available { version: String },
+    }
+
     #[derive(Copy, Eq)]
     pub enum AppWindow {
         Flyout,
@@ -23,6 +49,8 @@ contract! {
         SonosWebApp,
         ProjectPage,
         ReportProblem,
+        /// Where a person gets the newest version by hand.
+        NewestRelease,
         /// Where Claude adds servers that belong to an account.
         ClaudeConnectors,
     }

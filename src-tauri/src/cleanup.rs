@@ -15,7 +15,7 @@ use wtfsonos_core::{
 };
 use wtfsonos_mcp::clients::{Clients, UserFolders};
 
-use crate::{block_on, log, state};
+use crate::{block_on, log, state, updates::trial};
 
 /// `productName` in `tauri.conf.json`: the autostart plugin names the startup entry after it.
 const PRODUCT: &str = "WTFSONOS";
@@ -143,7 +143,9 @@ async fn clean(
     installed: &Installed,
     audio_limit: Duration,
 ) -> Vec<Failure> {
-    // First, while the data it needs is certainly still there.
+    // The guard of an update that is under way would bring the program back.
+    let update = trial::abandon(&trial::folder(&installed.local_data));
+    // Early, while the data it needs is certainly still there.
     let sound = tokio::time::timeout(audio_limit, audio.restore())
         .await
         .unwrap_or(Err(Error::TimedOut(audio_limit)));
@@ -154,6 +156,7 @@ async fn clean(
         ("notifications", remove_notification_keys(registry)),
         ("the tray icon", remove_tray_icon(registry, installed)),
         ("the program name", remove_program_name(registry, installed)),
+        ("the last update", update),
     ]
     .into_iter()
     .filter_map(|(step, result)| {

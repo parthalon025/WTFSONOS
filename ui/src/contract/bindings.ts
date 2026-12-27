@@ -196,7 +196,7 @@ nextStep: string, };
 /**
  * Pages WTFSONOS may open in the browser. No other address can be opened.
  */
-export type ExternalPage = "connectionSecurityHelp" | "sonosWebApp" | "projectPage" | "reportProblem" | "claudeConnectors";
+export type ExternalPage = "connectionSecurityHelp" | "sonosWebApp" | "projectPage" | "reportProblem" | "newestRelease" | "claudeConnectors";
 
 export type FileChange = { path: string, 
 /**
@@ -462,7 +462,7 @@ export type RoomId = string;
 /**
  * One setting to change.
  */
-export type SettingChange = { "setting": "theme", "value": Theme } | { "setting": "defaultRoom", "value": RoomId | null } | { "setting": "roomOrder", "value": Array<RoomId> } | { "setting": "pinnedRooms", "value": Array<RoomId> } | { "setting": "hiddenRooms", "value": Array<RoomId> } | { "setting": "volumeStep", "value": number } | { "setting": "startAtSignIn", "value": boolean } | { "setting": "mediaKeys", "value": boolean } | { "setting": "hotkeys", "value": Array<Hotkey> } | { "setting": "assistant", "value": AssistantSettings } | { "setting": "welcomed", "value": boolean };
+export type SettingChange = { "setting": "theme", "value": Theme } | { "setting": "defaultRoom", "value": RoomId | null } | { "setting": "roomOrder", "value": Array<RoomId> } | { "setting": "pinnedRooms", "value": Array<RoomId> } | { "setting": "hiddenRooms", "value": Array<RoomId> } | { "setting": "volumeStep", "value": number } | { "setting": "startAtSignIn", "value": boolean } | { "setting": "mediaKeys", "value": boolean } | { "setting": "hotkeys", "value": Array<Hotkey> } | { "setting": "assistant", "value": AssistantSettings } | { "setting": "welcomed", "value": boolean } | { "setting": "automaticUpdates", "value": boolean };
 
 /**
  * Everything the user chose. Anything that touches Windows is off until chosen.
@@ -483,7 +483,11 @@ volumeStep: number, volumeLocks: { [key in RoomId]: number }, startAtSignIn: boo
 /**
  * The three steps of the first start were finished or skipped.
  */
-welcomed: boolean, };
+welcomed: boolean, 
+/**
+ * Look for new versions and install them. Off means no update traffic at all.
+ */
+automaticUpdates: boolean, };
 
 /**
  * What a pasted link points at.
@@ -583,6 +587,17 @@ export type Track = { title: string, artist: string | null, album: string | null
  * Station or show name, for radio.
  */
 station: string | null, };
+
+export type UpdateState = { "kind": "off" } | { "kind": "unknown" } | { "kind": "current" } | { "kind": "waiting", version: string, } | { "kind": "installing", version: string, } | { "kind": "available", version: string, };
+
+/**
+ * Payload of the `update-changed` event.
+ */
+export type UpdateStatus = { state: UpdateState, 
+/**
+ * What went wrong with the last check or update, in plain words.
+ */
+problem: string | null, };
 
 /** Every command: its arguments and what it resolves to. It rejects with an ErrorReport. */
 export interface Commands {
@@ -756,6 +771,7 @@ export interface Commands {
   /** Start damaged files again from their defaults. The damaged ones are set aside. */
   repair_saved_data: { args: Record<string, never>; result: null };
   open_external_page: { args: { page: ExternalPage }; result: null };
+  get_update_status: { args: Record<string, never>; result: UpdateStatus };
 }
 
 /** Every event and its payload. */
@@ -766,5 +782,6 @@ export interface Events {
   'settings-changed': Settings;
   'pc-audio-changed': PcAudioStatus;
   'action-failed': ErrorReport;
+  'update-changed': UpdateStatus;
   'navigate': AppPage;
 }

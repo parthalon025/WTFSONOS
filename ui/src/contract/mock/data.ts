@@ -217,6 +217,7 @@ export const settings: Settings = {
   pcAudioRoute: null,
   assistant: { volumeCap: 60, allowPlayUrl: false, allowRoomSetup: false },
   welcomed: true,
+  automaticUpdates: true,
 };
 
 /** Sound of a room, with null where `capabilities` says it is not supported. */

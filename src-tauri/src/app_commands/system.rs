@@ -7,7 +7,7 @@ use wtfsonos_core::{
     store::{Document, History, LastSystem, PcAudioRestore, Presets, Store},
     types::{
         AppInfo, ContentArea, DiagnosticCheck, Diagnostics, ExternalPage, PcAudioState, Settings,
-        System,
+        System, UpdateStatus,
     },
 };
 
@@ -107,6 +107,7 @@ pub async fn repair_saved_data<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
         poller::content_changed(app, area, None);
     }
     state.poller.wake();
+    state.updates.wake();
     others.into_iter().fold(settings, Result::and)
 }
 
@@ -183,5 +184,10 @@ pub async fn open_external_page<R: Runtime>(app: &AppHandle<R>, page: ExternalPa
         ExternalPage::SonosWebApp => "https://play.sonos.com",
         ExternalPage::ProjectPage => env!("CARGO_PKG_REPOSITORY"),
         ExternalPage::ReportProblem => concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new"),
+        ExternalPage::NewestRelease => concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest"),
     })
+}
+
+pub async fn get_update_status<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateStatus> {
+    Ok(app.state::<AppState>().updates.status())
 }

@@ -22,6 +22,7 @@ type Names = Extract<
   | 'get_diagnostics'
   | 'open_external_page'
   | 'repair_saved_data'
+  | 'get_update_status'
 >;
 
 export function appCommands(h: MockHousehold): Handlers<Names> {
@@ -115,5 +116,6 @@ export function appCommands(h: MockHousehold): Handlers<Names> {
     }),
     repair_saved_data: () => null,
     open_external_page: () => null,
+    get_update_status: () => ({ state: { kind: 'current' }, problem: null }),
   };
 }

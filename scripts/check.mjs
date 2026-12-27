@@ -71,7 +71,7 @@ async function interfaceChecks() {
 const repository = () =>
   Promise.all([
     check('private-data scan', 'node scripts/private-scan.mjs'),
-    check('script tests', 'node --test scripts/private-scan.test.mjs src-tauri/installer/acceptance.test.mjs src-tauri/installer/hooks.test.mjs'),
+    check('script tests', 'node --test scripts/private-scan.test.mjs scripts/release-manifest.test.mjs src-tauri/installer/acceptance.test.mjs src-tauri/installer/hooks.test.mjs'),
   ]);
 
 /** Commands that still answer "not built yet". */

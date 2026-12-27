@@ -16,6 +16,7 @@ import { useApp, useLoad } from '../state';
 import { Assistants } from './assistants';
 import { Hotkeys } from './hotkeys';
 import { RoomSettings } from './roomSettings';
+import { Updates } from './updates';
 
 function General({ settings }: { settings: Values }) {
   const { run, show } = useApp();
@@ -69,6 +70,7 @@ function General({ settings }: { settings: Values }) {
           <Button onClick={() => void run('quit_app')}>Quit WTFSONOS</Button>
         </div>
       </section>
+      <Updates settings={settings} />
     </div>
   );
 }
