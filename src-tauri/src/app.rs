@@ -41,13 +41,20 @@ pub fn run(minimized: bool) -> Result<()> {
         })
         .build(context())
         .map_err(|e| Error::System(e.to_string()))?
-        .run(|_, event| {
-            // Without a code, it is only that no window is left. The app lives in the tray.
-            if let RunEvent::ExitRequested { code: None, api, .. } = event {
-                api.prevent_exit();
-            }
-        });
+        .run(on_run_event);
     Ok(())
+}
+
+/// What the app does when it is told about its own life.
+pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
+    match event {
+        // Without a code, it is only that no window is left. The app lives in the tray.
+        RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+        // Every end of the app, also when Windows signs out or shuts down. The process goes as
+        // soon as this returns, so it waits.
+        RunEvent::Exit => async_runtime::block_on(app_commands::release_speaker(app)),
+        _ => {}
+    }
 }
 
 /// Windows, permissions and content policy, as configured.

@@ -82,6 +82,8 @@ The same page can connect an assistant to Sonos 27mcp, the official Sonos server
 
 Open Windows **Settings, Apps, Installed apps**, and uninstall WTFSONOS. Tick **Delete the application data**, and accept the question about firewall rules, which needs an administrator.
 
+To keep your settings for later, leave the box unticked: after the next install the app says **Back together**, with everything as it was except connected assistants, which you connect again.
+
 This removes the program and its shortcuts, your settings and cache, the startup entry, the notification and tray icon entries, and the entries in AI clients. A renamed Windows output gets its own name back, a changed default output is restored, and a speaker playing PC sound goes back to what it played before, without starting it.
 
 What stays:

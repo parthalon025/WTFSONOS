@@ -29,6 +29,7 @@ macro_rules! define {
 with_app_commands!(define);
 
 pub use settings::restore_windows_settings;
+pub use windows::release_speaker;
 
 /// The tray menu quits the app too.
 pub async fn quit<R: Runtime>(app: &AppHandle<R>) {
