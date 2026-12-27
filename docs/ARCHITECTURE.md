@@ -41,6 +41,19 @@ The program has three start modes, chosen in `src-tauri/src/lib.rs` before any w
 | `clips.rs` | The `ClipHost` trait, implemented by `pc-audio` |
 | `error.rs`, `events.rs`, `types/` | Errors, event names and every shared type |
 
+### Inside the shell
+
+| File | Does |
+|---|---|
+| `app.rs`, `state.rs` | Starts the tray app and holds what every command shares |
+| `speaker_commands.rs`, `app_commands/` | The Tauri commands, and which events follow them |
+| `poller.rs` | Reads the speakers every second while a window is open, every 5 seconds otherwise |
+| `window.rs`, `placement.rs` | The three windows, and where the flyout goes |
+| `tray.rs`, `playing.rs` | The icon, its menu and its tooltip; which group they are about |
+| `actions.rs`, `media.rs` | Hotkeys, media keys and the Windows media panel |
+| `art.rs` | The `art` address |
+| `desktop.rs` | The `Desktop` trait: every change to Windows outside our windows. Tests use a pretend one. |
+
 ## The contract
 
 `crates/core/src/commands.rs` holds two tables. Everything else is generated from them:
@@ -116,13 +129,19 @@ Names are constants in `events.rs`. The shell sends them.
 | `content-changed` | A command changed a list |
 | `settings-changed` | A setting was saved |
 | `pc-audio-changed` | `LocalPcAudio::changes` fired |
-| `navigate` | The tray menu asked for a page |
+| `navigate` | The tray menu asked for a page. Sent to the full window only. |
 
-The poller calls `get_system`, sends the event if it differs, then calls `Controller::maintain`, which holds locked volumes and records history.
+The poller calls `get_system`, sends the event if it differs, then calls `Controller::maintain`, which holds locked volumes and records history. It reads again right after every command that changes a speaker, and drops a read that overlapped one, so that a button never jumps back. A new command that changes a list needs a line in `lists_changed_by` in `speaker_commands.rs`.
+
+Hotkeys, media keys, the tray menu and the tooltip are about one group: the default room's, or else one that plays, or else the first visible room's.
 
 ### Windows
 
-The shell opens `index.html?window=flyout`, `main` or `mini`, with the same name as the window's label. The interface reads it with `currentWindow()`. Album art is `http://art.localhost/<encoded ArtId>`, a Tauri URI scheme named `art` that calls `Controller::load_art`.
+The shell opens `index.html?window=flyout`, `main` or `mini`, with the same name as the window's label. The interface reads it with `currentWindow()`. A window opened for a page also gets `&page=<AppPage>`, because it cannot hear `navigate` while it loads. Closing a window hides it. The flyout is made at the start and stays hidden until the first click.
+
+`build.rs` lists the commands for Tauri from the contract. The flyout and the full window may call every command. The mini player may call only those in `MINI` in `build.rs`: add a command there when the mini player starts to use it. A setting reaches Windows before it is saved, so a hotkey that Windows refuses is not saved.
+
+Album art is `http://art.localhost/<encoded ArtId>`, a Tauri URI scheme named `art` that calls `Controller::load_art`.
 
 ### PC sound
 
@@ -150,7 +169,6 @@ Put new tests in a new file for your lane, for example `crates/core/tests/playba
 
 What each lane still has to add beyond its unwritten functions:
 
-- **shell:** use the new discovery in `state.rs`. Create the windows, tray, poller, hotkeys and `art` scheme. List the app's commands in `build.rs`, so that each window gets only those it needs: until then every window may call every command.
 - **mcp:** remove the two `#[expect(dead_code)]` in `clients.rs`.
 
 Dependencies the lanes are expected to need are already in the manifests and `Cargo.lock`, to avoid conflicts there.
@@ -189,4 +207,4 @@ Use the script rather than plain `cargo` in Git Bash: Git's own `link` program h
 
 The token lint rejects raw colours, sizes and durations outside `ui/src/styles/tokens.css`. The private-data scan rejects addresses, speaker ids, hardware addresses, e-mail addresses and Windows user names, in files and in unpushed commits. It cannot know room names: list those in a file outside git and point `WTFSONOS_PRIVATE_WORDS` at it.
 
-To build the program: `npm run build` in `ui/`, then `cargo build -p wtfsonos --features custom-protocol`.
+To build the program: `npm run build` in `ui/`, then `cargo build -p wtfsonos --features custom-protocol`. To try it without speakers, start it with `WTFSONOS_LOOPBACK_ONLY=1`, with `APPDATA` set to an empty folder, and add a player of a running `FakeHousehold` by address.

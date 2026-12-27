@@ -27,3 +27,12 @@ macro_rules! define {
     };
 }
 with_app_commands!(define);
+
+pub use settings::restore_windows_settings;
+
+/// The tray menu quits the app too.
+pub async fn quit<R: Runtime>(app: &AppHandle<R>) {
+    if let Err(error) = windows::quit_app(app).await {
+        tracing::warn!("quitting: {error}");
+    }
+}
