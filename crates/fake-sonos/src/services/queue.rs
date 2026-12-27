@@ -63,6 +63,12 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
             if start == 0 || start - 1 + count > p.queue.len() {
                 return Err(INVALID_ARGS);
             }
+            // The track the queue is at keeps its number in step, or the next one takes its place.
+            let at = usize::try_from(p.transport.track).unwrap_or(1);
+            if at >= start {
+                let at = if at >= start + count { at - count } else { start };
+                p.transport.track = u32::try_from(at).unwrap_or(1);
+            }
             p.queue.drain(start - 1..start - 1 + count);
             p.queue_update_id += 1;
             Ok(vec![("NewUpdateID", p.queue_update_id.to_string())])
@@ -80,6 +86,15 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
                 return Err(INVALID_ARGS);
             }
             if !(start..=end).contains(&before) {
+                let at = usize::try_from(p.transport.track).unwrap_or(1);
+                let to = if (start..end).contains(&at) {
+                    at - start + if before > start { before - count } else { before }
+                } else {
+                    let left = if at >= end { at - count } else { at };
+                    let into = if before > start { before - count } else { before };
+                    if left >= into { left + count } else { left }
+                };
+                p.transport.track = u32::try_from(to).unwrap_or(1);
                 let moved: Vec<_> = p.queue.drain(start - 1..end - 1).collect();
                 let at = if before > start { before - count } else { before } - 1;
                 p.queue.splice(at..at, moved);
@@ -98,7 +113,8 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
         }
         "SaveQueue" => {
             let (title, object) = (r.need("Title")?.to_owned(), r.need("ObjectID")?.to_owned());
-            let queue = h.player(id).queue.clone();
+            let mut queue = h.player(id).queue.clone();
+            queue.truncate(queue.len().saturating_sub(h.save_drops));
             let playlist = if object.is_empty() { create(h, &title) } else { object };
             if !h.entries.iter().any(|e| e.id == playlist) {
                 return Err(INVALID_ARGS);
@@ -137,6 +153,8 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
     }
 }
 
+/// In shuffle mode a real speaker puts what is added at places of its own choosing in the shown
+/// queue, and the number it answers with is not that place. Here: the middle, never the end.
 fn enqueue(h: &mut Household, r: &Request, added: Vec<Entry>) -> Answer {
     let desired: usize = r.number("DesiredFirstTrackNumberEnqueued")?;
     let next = r.flag("EnqueueAsNext")?;
@@ -148,13 +166,39 @@ fn enqueue(h: &mut Household, r: &Request, added: Vec<Entry>) -> Answer {
         n => (n - 1).min(p.queue.len()),
     };
     let count = added.len();
-    p.queue.splice(at..at, added);
+    let shuffled = p.transport.play_mode.starts_with("SHUFFLE");
+    let mut first = at + 1;
+    for (number, track) in added.into_iter().map(readdressed).enumerate() {
+        let at = if shuffled { p.queue.len() / 2 } else { at + number };
+        if number == 0 && shuffled {
+            // Wrong, whatever it says.
+            first = if at == 1 { 1 } else { 2 };
+        }
+        if !p.queue.is_empty() && at < usize::try_from(p.transport.track).unwrap_or(0) {
+            p.transport.track += 1;
+        }
+        p.queue.insert(at, track);
+    }
     p.queue_update_id += 1;
     Ok(vec![
-        ("FirstTrackNumberEnqueued", (at + 1).to_string()),
+        ("FirstTrackNumberEnqueued", first.to_string()),
         ("NumTracksAdded", count.to_string()),
         ("NewQueueLength", p.queue.len().to_string()),
     ])
+}
+
+/// A real speaker can queue a song of a service under another address than the one it was given.
+fn readdressed(mut track: Entry) -> Entry {
+    track.uri = track.uri.map(|uri| {
+        if let Some(rest) = uri.strip_prefix("x-sonos-http:") {
+            format!("x-sonosapi-hls-static:{}", rest.replacen(".mp4?", "?", 1))
+        } else if uri.starts_with("song%3a") {
+            format!("x-sonosapi-hls-static:{uri}?sid=204&flags=8232&sn=1")
+        } else {
+            uri
+        }
+    });
+    track
 }
 
 /// What an address adds: the tracks of a playlist or library folder, or one track.

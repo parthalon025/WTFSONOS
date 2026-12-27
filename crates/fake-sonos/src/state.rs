@@ -20,6 +20,21 @@ pub struct Household {
     pub newer_software: Option<String>,
     pub indexing: bool,
     pub next_id: u32,
+    /// Real speakers list a new or removed favorite only after some seconds. Here: after this many
+    /// more readings of the favorites.
+    pub favorite_lag: u32,
+    /// Favorites whose change is not listed yet.
+    pub unlisted: Vec<Unlisted>,
+    /// How many songs `SaveQueue` leaves out, as real speakers sometimes do.
+    pub save_drops: usize,
+}
+
+/// A favorite that was added or removed, and that the list does not show yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unlisted {
+    pub entry: Entry,
+    pub removed: bool,
+    pub reads_left: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -419,6 +434,9 @@ impl Household {
             newer_software: None,
             indexing: false,
             next_id: 100,
+            favorite_lag: 2,
+            unlisted: Vec::new(),
+            save_drops: 0,
         }
     }
 }

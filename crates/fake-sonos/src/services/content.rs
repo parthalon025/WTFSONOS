@@ -3,7 +3,7 @@
 use super::{Answer, INVALID_ACTION, INVALID_ARGS, bit, queue::renumber};
 use crate::{
     Request,
-    state::{Entry, Household, didl},
+    state::{Entry, Household, Unlisted, didl},
 };
 
 const NO_SUCH_OBJECT: u16 = 701;
@@ -14,12 +14,16 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
         "CreateObject" => create(h, r),
         "DestroyObject" => {
             let id = r.need("ObjectID")?;
-            let parent = h
+            let entry = h
                 .entries
                 .iter()
                 .find(|e| e.id == id && ["SQ:", "FV:2", "R:0/0", "S:"].contains(&e.parent.as_str()))
-                .map(|e| e.parent.clone())
+                .cloned()
                 .ok_or(NO_SUCH_OBJECT)?;
+            let parent = entry.parent.clone();
+            if parent == "FV:2" {
+                unlisted(h, entry, true);
+            }
             h.entries.retain(|e| e.id != id && e.parent != id);
             if parent == "R:0/0" {
                 renumber(h, &parent);
@@ -83,7 +87,7 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
 
 const LONGEST_ANSWER: usize = 1000;
 
-fn browse(h: &Household, r: &Request) -> Answer {
+fn browse(h: &mut Household, r: &Request) -> Answer {
     let id = r.need("ObjectID")?;
     let start: usize = r.number("StartingIndex")?;
     let count: usize = r.number("RequestedCount")?;
@@ -103,7 +107,7 @@ fn browse(h: &Household, r: &Request) -> Answer {
             if !known {
                 return Err(NO_SUCH_OBJECT);
             }
-            let all = children(h, &r.player, id);
+            let all = if id == "FV:2" { favorites(h) } else { children(h, &r.player, id) };
             let total = all.len();
             // A real player reads 0 as "as many as possible", and never returns more than this.
             let count = if count == 0 { LONGEST_ANSWER } else { count.min(LONGEST_ANSWER) };
@@ -201,7 +205,34 @@ fn create(h: &mut Household, r: &Request) -> Answer {
         ..Entry::default()
     };
     let answer = vec![("ObjectID", entry.id.clone()), ("Result", didl(&[&entry]))];
+    if entry.parent == "FV:2" {
+        unlisted(h, entry.clone(), false);
+    }
     h.entries.push(entry);
     h.update_id += 1;
     Ok(answer)
+}
+
+fn unlisted(h: &mut Household, entry: Entry, removed: bool) {
+    h.unlisted.retain(|u| u.entry.id != entry.id);
+    if h.favorite_lag > 0 {
+        h.unlisted.push(Unlisted { entry, removed, reads_left: h.favorite_lag });
+    }
+}
+
+/// The favorites as the speaker lists them, which lags behind what it holds.
+fn favorites(h: &mut Household) -> Vec<Entry> {
+    let mut listed = children(h, "", "FV:2");
+    for change in &h.unlisted {
+        if change.removed {
+            listed.push(change.entry.clone());
+        } else {
+            listed.retain(|e| e.id != change.entry.id);
+        }
+    }
+    for change in &mut h.unlisted {
+        change.reads_left -= 1;
+    }
+    h.unlisted.retain(|change| change.reads_left > 0);
+    listed
 }

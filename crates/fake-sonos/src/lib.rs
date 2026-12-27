@@ -19,7 +19,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-pub use state::{Alarm, Bond, Entry, Group, Household, Model, Player, Transport};
+pub use state::{Alarm, Bond, Entry, Group, Household, Model, Player, Transport, Unlisted};
 
 /// Names of the rooms in the standard household.
 pub mod rooms {
