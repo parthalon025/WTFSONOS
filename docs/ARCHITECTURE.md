@@ -35,7 +35,7 @@ The program has three start modes, chosen in `src-tauri/src/lib.rs` before any w
 | `household.rs` | Sends a request to a room, a coordinator, one player or any speaker. Repairs a stale topology and retries once. Enforces assistant limits. |
 | `soap/` | One request to one speaker: envelope, escaping, timeout, UPnP-off detection |
 | `topology.rs` | Parses `ZoneGroupState`. Folds bonded speakers into rooms. |
-| `discovery.rs` | The `Discovery` trait |
+| `discovery.rs` | The `Discovery` trait; `NetworkDiscovery` joins speakers added by address, the last known rooms and an SSDP search |
 | `didl.rs` | Reads and writes DIDL-Lite, and `H:MM:SS` times |
 | `store.rs` | JSON files in `%APPDATA%\io.github.parthalon025.wtfsonos` |
 | `clips.rs` | The `ClipHost` trait, implemented by `pc-audio` |
@@ -69,7 +69,7 @@ A command fails with an `ErrorReport`: `kind`, `message` (what happened) and `ne
 
 ### Requests to speakers
 
-Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in a command.
+Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in a command. A request to a coordinator first reads the groups again when the last read is more than 5 seconds old: a speaker that left a group would otherwise let the command act on the old group without an error.
 
 | `To` | For |
 |---|---|
@@ -84,13 +84,13 @@ Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in
 
 `Caller::Assistant` is set only by the MCP mode. `household.rs` then:
 
-- lowers any volume in `SetVolume`, `SetGroupVolume`, `SetAutoplayVolume`, `CreateAlarm` and `UpdateAlarm` to the cap, read from the settings each time
+- lowers any volume in `SetVolume`, `SetGroupVolume`, `SetAutoplayVolume`, `CreateAlarm` and `UpdateAlarm` to the cap, read from the settings each time. `SetVolume` on the `LF` and `RF` channels is the balance, in percent, and is left alone
 - refuses bonding, relative volume, fixed output and the speaker's volume limit
 - refuses renaming, status light and touch lock unless `allowRoomSetup` is on
 
 Three things it cannot see, which the lanes must handle and test:
 
-1. `SetGroupVolume` moves rooms in proportion, so one room can pass the cap while the group stays below it. `volume.rs` must read the rooms afterwards and lower them. The fake behaves this way.
+1. `SetGroupVolume` moves rooms in proportion, so one room can pass the cap while the group stays below it. For an assistant, `volume.rs` therefore never sends it: it sets each room of the group by itself. Change group volume through the `Controller`, never with `household.call`.
 2. An adjustment by an assistant must read the volume and set an absolute one.
 3. The announcement service on port 1443 does not go through `call`. `announcements.rs` must apply the cap itself.
 
@@ -102,7 +102,7 @@ Three things it cannot see, which the lanes must handle and test:
 |---|---|
 | `Settings` | The user's choices |
 | `Presets`, `History` | Presets; played items and searches |
-| `LastSystem` | The last known rooms. `get_system` writes it, `get_cached_system` reads it. |
+| `LastSystem` | The last known rooms and where they answered. `get_system` writes it, `get_cached_system` and discovery read it. |
 | `PcAudioRestore` | What to put back. **Write it before changing Windows.** |
 
 ### Events

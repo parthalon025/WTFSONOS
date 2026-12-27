@@ -58,11 +58,24 @@ fn description(p: &Player) -> String {
     });
     let renderer = list(renderer);
     format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\" ?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>0</minor></specVersion><device><deviceType>urn:schemas-upnp-org:device:ZonePlayer:1</deviceType><friendlyName>{name}</friendlyName><manufacturer>Sonos, Inc.</manufacturer><modelNumber>{number}</modelNumber><modelDescription>{model}</modelDescription><modelName>{model}</modelName><softwareVersion>99.9-99999</softwareVersion><hardwareVersion>1.0.0.0-1.0</hardwareVersion><serialNum>FAKE</serialNum><UDN>uuid:{id}</UDN><displayVersion>99.9</displayVersion><roomName>{name}</roomName><displayName>{short}</displayName><serviceList>{root}</serviceList><deviceList><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType><serviceList>{server}</serviceList></device><device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><serviceList>{renderer}</serviceList></device></deviceList></device></root>",
+        "<?xml version=\"1.0\" encoding=\"utf-8\" ?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"><specVersion><major>1</major><minor>0</minor></specVersion><device><deviceType>urn:schemas-upnp-org:device:ZonePlayer:1</deviceType><friendlyName>{name}</friendlyName><manufacturer>Sonos, Inc.</manufacturer><modelNumber>{number}</modelNumber><modelDescription>{model}</modelDescription><modelName>{model}</modelName>{features}<softwareVersion>99.9-99999</softwareVersion><hardwareVersion>1.0.0.0-1.0</hardwareVersion><serialNum>FAKE</serialNum><UDN>uuid:{id}</UDN><displayVersion>99.9</displayVersion><roomName>{name}</roomName><displayName>{short}</displayName><serviceList>{root}</serviceList><deviceList><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType><serviceList>{server}</serviceList></device><device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><serviceList>{renderer}</serviceList></device></deviceList></device></root>",
         name = escape(&p.name),
         number = p.model.number,
         model = escape(p.model.name),
         short = escape(p.model.name.trim_start_matches("Sonos ")),
         id = p.id,
+        features = features(p),
     )
+}
+
+/// The capability words: line-in (1), and stereo pair, crossover, portable and height (3).
+fn features(p: &Player) -> String {
+    let (one, three) = match p.model.number {
+        "S45" => (0x2000, 0x0010_0010),
+        "S24" => (0x2, 0x22),
+        "S44" => (0, 0x82),
+        "S36" => (0, 0),
+        _ => (0, 0x2),
+    };
+    format!("<feature1>0x{one:08x}</feature1><feature3>0x{three:08x}</feature3>")
 }

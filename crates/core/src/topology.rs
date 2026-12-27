@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use crate::{
     error::{Error, Result},
-    types::{GroupId, PlayerId, PlayerRole, RoomId},
+    types::{ConnectionKind, GroupId, MicrophoneState, PlayerId, PlayerRole, RoomId},
 };
 
 pub const SONOS_PORT: u16 = 1400;
@@ -37,6 +37,8 @@ pub struct ZonePlayer {
     pub id: PlayerId,
     pub address: SocketAddr,
     pub role: PlayerRole,
+    pub connection: ConnectionKind,
+    pub microphone: MicrophoneState,
 }
 
 impl ZoneGroup {
@@ -130,7 +132,22 @@ fn player(node: roxmltree::Node<'_, '_>, role: PlayerRole) -> Result<ZonePlayer>
     let id = node.attribute("UUID").filter(|id| !id.is_empty());
     let address = node.attribute("Location").and_then(address_in_url);
     match (id, address) {
-        (Some(id), Some(address)) => Ok(ZonePlayer { id: PlayerId::from(id), address, role }),
+        (Some(id), Some(address)) => {
+            let connection = match node.attribute("EthLink") {
+                Some("1") => ConnectionKind::Wired,
+                Some("0") => ConnectionKind::Wireless,
+                _ => ConnectionKind::Unknown,
+            };
+            // As in SoCo: without a voice service there is no microphone to speak of.
+            let voice = node.attribute("VoiceConfigState").is_some_and(|state| state != "0");
+            let microphone = match node.attribute("MicEnabled") {
+                Some("1") if voice => MicrophoneState::On,
+                Some("0") if voice => MicrophoneState::Off,
+                _ => MicrophoneState::None,
+            };
+            let id = PlayerId::from(id);
+            Ok(ZonePlayer { id, address, role, connection, microphone })
+        }
         _ => Err(Error::BadResponse("ZoneGroupState, a speaker without an id or address".into())),
     }
 }
