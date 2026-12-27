@@ -52,6 +52,21 @@ export function scan(text, words = []) {
   );
 }
 
+/** The added lines of `git log -p`, each with its commit and file. */
+export function scanPatch(patch, words = []) {
+  let commit = '';
+  let file = '';
+  const findings = [];
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('commit ')) commit = line.slice(7);
+    else if (line.startsWith('+++ ')) file = line.slice(4).replace(/^b\//, '');
+    else if (line.startsWith('+')) {
+      findings.push(...scan(line.slice(1), words).map(({ name }) => ({ where: `commit ${commit}, ${file}`, name })));
+    }
+  }
+  return findings;
+}
+
 function main() {
   process.chdir(fileURLToPath(new URL('..', import.meta.url)));
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -72,6 +87,11 @@ function main() {
     const [id, ...message] = commit.trim().split('\n');
     findings.push(...scan(message.join('\n'), words).map(({ name }) => ({ where: `commit ${id.slice(0, 8)}`, name })));
   }
+
+  // What a commit added stays public even when a later one took it out again.
+  const options = ['--format=commit %h', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv'];
+  const added = git('log', '-p', ...options, 'HEAD', '--not', '--remotes');
+  findings.push(...scanPatch(added, words));
 
   for (const { where, name } of findings) console.error(`${where}: ${name}`);
   if (findings.length > 0) process.exit(1);

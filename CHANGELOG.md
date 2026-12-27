@@ -13,7 +13,13 @@ The first version, 0.1.0.
 - Rooms and groups, playback, volume with per-speaker limits and locks, sound settings, and the settings of each speaker.
 - Queue, Sonos playlists, favorites, saved radio, the music library, share links, alarms, presets, history and announcements.
 - PC sound: a Windows output that plays in a Sonos room.
-- A local MCP server for AI assistants, with a volume cap they cannot change.
-- Per-user installer that needs no administrator rights, and an uninstall that restores what the app changed.
+- A local MCP server for AI assistants, with a volume cap they cannot change, and a switch for each assistant to use Sonos 27mcp.
+- Three first steps: find the icon, find the rooms, press play.
+- Per-user installer with one button that needs no administrator rights, repairs and updates in place, and an uninstall that restores what the app changed.
+
+### Not in this version yet
+
+- Automatic updates. Run the new installer to update.
+- Adding favorites and sending recorded clips to the speakers' own announcement service, until they are tested on real speakers.
 
 [Unreleased]: https://github.com/parthalon025/WTFSONOS/commits/main

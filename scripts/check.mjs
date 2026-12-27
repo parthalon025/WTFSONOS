@@ -63,6 +63,7 @@ async function interfaceChecks() {
     check('ui lint', 'npm run lint', { cwd: ui }),
     check('ui format', 'npm run format:check', { cwd: ui }),
     check('ui tests', 'npm test', { cwd: ui }),
+    check('ui in a browser', 'npm run test:browser', { cwd: ui }),
     check('token lint', 'npm run tokens', { cwd: ui }),
   ]);
 }
@@ -70,7 +71,7 @@ async function interfaceChecks() {
 const repository = () =>
   Promise.all([
     check('private-data scan', 'node scripts/private-scan.mjs'),
-    check('script tests', 'node --test scripts/private-scan.test.mjs src-tauri/installer/acceptance.test.mjs'),
+    check('script tests', 'node --test scripts/private-scan.test.mjs src-tauri/installer/acceptance.test.mjs src-tauri/installer/hooks.test.mjs'),
   ]);
 
 /** Commands that still answer "not built yet". */

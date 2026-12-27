@@ -50,7 +50,8 @@ The program has three start modes, chosen in `src-tauri/src/lib.rs` before any w
 | `poller.rs` | Reads the speakers every second while a window is open, every 5 seconds otherwise |
 | `window.rs`, `placement.rs` | The three windows, and where the flyout goes |
 | `tray.rs`, `playing.rs` | The icon, its menu and its tooltip; which group they are about |
-| `actions.rs`, `media.rs` | Hotkeys, media keys and the Windows media panel |
+| `actions.rs`, `media.rs` | Hotkeys, media keys and the Windows media panel. A failure opens the flyout and says why |
+| `log.rs` | Warnings, in `logs/` in the data folder. The diagnostics page shows the end of it |
 | `art.rs` | The `art` address |
 | `desktop.rs` | The `Desktop` trait: every change to Windows outside our windows. Tests use a pretend one. |
 
@@ -100,7 +101,9 @@ Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in
 
 - lowers any volume in `SetVolume`, `SetGroupVolume`, `SetAutoplayVolume`, `CreateAlarm` and `UpdateAlarm` to the cap, read from the settings each time. `SetVolume` on the `LF` and `RF` channels is the balance, in percent, and is left alone
 - refuses bonding, relative volume, fixed output and the speaker's volume limit
-- refuses renaming, status light and touch lock unless `allowRoomSetup` is on
+- refuses renaming, status light, touch lock, line-in and autoplay settings unless `allowRoomSetup` is on
+
+`put_back` skips the cap, for a level that was read from the speaker itself: an alarm that is only switched on or off, and a room after an announcement. Never give it a level that a tool named.
 
 Three things it cannot see, which the lanes must handle and test:
 
@@ -110,14 +113,14 @@ Three things it cannot see, which the lanes must handle and test:
 
 ### Data files
 
-`Store::update` takes a lock, reads the latest file, applies the change and swaps the file in one step. Several processes can use it at once. A damaged file, or one from a newer version, is an error and is left untouched. The rules for adding fields are on `store::Document`.
+`Store::update` takes a lock, reads the latest file, applies the change and swaps the file in one step. Several processes can use it at once. A damaged file, or one from a newer version, is an error and is left untouched. `Store::repair` starts a damaged one again, from the diagnostics page and only after a question. Damaged settings do not hide the rooms. The rules for adding fields are on `store::Document`.
 
 | Document | Holds |
 |---|---|
 | `Settings` | The user's choices |
 | `Presets`, `History` | Presets; played items, searches and each queue's last track |
 | `LastSystem` | The last known rooms and where they answered. `get_system` writes it, `get_cached_system` and discovery read it. |
-| `PcAudioRestore` | What to put back. **Write it before changing Windows.** |
+| `PcAudioRestore` | What to put back: output names, the default output, and one entry for each room that PC sound took. **Write it before changing Windows.** |
 
 ### Events
 
@@ -130,6 +133,7 @@ Names are constants in `events.rs`. The shell sends them.
 | `content-changed` | A command changed a list |
 | `settings-changed` | A setting was saved |
 | `pc-audio-changed` | `LocalPcAudio::changes` fired |
+| `action-failed` | A hotkey, media key or tray command failed (a report) |
 | `navigate` | The tray menu asked for a page. Sent to the full window only. |
 
 The poller calls `get_system`, sends the event if it differs, then calls `Controller::maintain`, which holds locked volumes and records history. It reads again right after every command that changes a speaker, and drops a read that overlapped one, so that a button never jumps back. A new command that changes a list needs a line in `lists_changed_by` in `speaker_commands.rs`.
@@ -148,7 +152,22 @@ Album art is `http://art.localhost/<encoded ArtId>`, a Tauri URI scheme named `a
 
 The tray app calls `pc_audio::start`. The MCP server is another process, so it calls `connect_to_app`, which reaches the tray app through a local channel that `serve_to_assistants` provides. `restore_everything` is for uninstall and works without the app.
 
-`crates/pc-audio/src/engine.rs` decides when a room plays PC sound. A room in a group plays it with the whole group. When a person starts something else in the room, it stays theirs until the output is selected or used anew. Call `stop` before the app quits, so that the room gets its music back; otherwise the next start puts back the source, without music. No automatic test changes Windows: run `cargo test -p wtfsonos-pc-audio -- --ignored windows:: speech::` by hand to read this PC's real outputs.
+`crates/pc-audio/src/engine.rs` decides when a room plays PC sound. A room in a group plays it with the whole group, and the interface names the rooms first. With `only_this_room` it leaves the group and joins it again afterwards. An announcement's address counts as neither ours nor a person's: the engine waits until it is over. Afterwards no room that heard the sound may keep our address, whoever leads the group by then. When a person starts something else in the room, it stays theirs until the output is selected or used anew. Call `stop` before the app quits, so that the room gets its music back; otherwise the next start puts back the source, without music. No automatic test changes Windows: run `cargo test -p wtfsonos-pc-audio -- --ignored windows:: speech::` by hand to read this PC's real outputs.
+
+### Assistants
+
+`crates/mcp/src/clients.rs` writes two servers into the files of AI clients: this app, and Sonos 27mcp, the official server, which this app never calls itself. A preview holds only the entries that change, because the rest of a file can hold keys of other servers. The uninstall removes a Sonos entry only when this app added it, and deletes the copies of the files.
+
+### Waiting for a test on real speakers
+
+These calls are written but offered nowhere, because no real speaker has confirmed them yet:
+
+- **Creating a favorite** (`CreateObject` on `FV:2`): `add_favorite` and `add_playing_to_favorites`. When it is confirmed, add the button to `ItemList.tsx` and `playing.tsx` and the action to `manage_playlists`.
+- **A clip of our own through the clip service** (`clipType` `CUSTOM`). Spoken text is therefore played the other way, with the music put back afterwards. The built-in chime does use the service.
+
+### Not built yet
+
+Issue 1 also describes automatic updates with a way back (stories 59 to 62), an install that survives an interruption (73), and the "We are breaking up" uninstall window (75 and 76).
 
 ## Lanes and file ownership
 
@@ -174,9 +193,9 @@ Put new tests in a new file for your lane, for example `crates/core/tests/playba
 
 | File | Does |
 |---|---|
-| `hooks.nsh` | Before an uninstall: ends the app, runs `--uninstall-cleanup`, offers to delete firewall rules. An update skips all of it |
+| `hooks.nsh`, `decide.nsh` | The one page of the installer, which installs, repairs or updates in place and refuses an older version. Before an uninstall: ends the app, runs `--uninstall-cleanup`, says what could not be undone, offers to delete firewall rules. An update skips all of it |
 | `licenses.mjs` | Writes `THIRD-PARTY-LICENSES.txt`. Run it after adding a dependency: CI fails when it is out of date |
-| `acceptance.mjs`, `snapshot.ps1` | Compares Windows before an install and after the uninstall. Run by hand |
+| `acceptance.mjs`, `snapshot.ps1` | Compares Windows before an install and after the uninstall, and before and after an update. Run by hand |
 
 `cleanup.rs` undoes what the app changes outside its own folders. **A new change to Windows needs its undo there, and in `acceptance.mjs` if that does not record it yet.**
 
@@ -207,11 +226,11 @@ node scripts/check.mjs --update-bindings  rewrite bindings.ts
 | Group | Runs |
 |---|---|
 | rust | `cargo fmt --check`, clippy with warnings denied, all Rust tests, which include the check that `bindings.ts` is current |
-| ui | types, ESLint, Prettier, Vitest, token lint |
-| repo | private-data scan, its tests and the tests of the acceptance comparison |
+| ui | types, ESLint, Prettier, Vitest, token lint, and a check of layout and high contrast in the installed Edge or Chrome |
+| repo | private-data scan, its tests, and the tests of the installer's decision and of the acceptance comparison |
 
 Use the script rather than plain `cargo` in Git Bash: Git's own `link` program hides the one Rust needs, and the script works around it. In PowerShell plain `cargo` works. Set `CARGO_TARGET_DIR` to a folder of your own when several lanes build at once.
 
-The token lint rejects raw colours, sizes and durations outside `ui/src/styles/tokens.css`. The private-data scan rejects addresses, speaker ids, hardware addresses, e-mail addresses and Windows user names, in files and in unpushed commits. It cannot know room names: list those in a file outside git and point `WTFSONOS_PRIVATE_WORDS` at it.
+The token lint rejects raw colours, sizes and durations outside `ui/src/styles/tokens.css`. The private-data scan rejects addresses, speaker ids, hardware addresses, e-mail addresses and Windows user names, in files, and in the messages and contents of unpushed commits. It cannot know room names: list those in a file outside git and point `WTFSONOS_PRIVATE_WORDS` at it.
 
 To build the program: `npm run build` in `ui/`, then `cargo build -p wtfsonos --features custom-protocol`. To try it without speakers, start it with `WTFSONOS_LOOPBACK_ONLY=1`, with `APPDATA` set to an empty folder, and add a player of a running `FakeHousehold` by address.

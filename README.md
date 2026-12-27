@@ -22,9 +22,11 @@ You need Windows 11, and speakers on the same network as the PC.
 
 3. Run the installer. The builds are not signed, so Windows SmartScreen warns about an unknown publisher: choose **More info**, then **Run anyway**, only after step 2 matched.
 
+The installer has one page and one button. When it is ready, WTFSONOS opens and shows where its icon is.
+
 It installs for your user only, into `%LOCALAPPDATA%\WTFSONOS`, without administrator rights. If Microsoft's WebView2 runtime is missing, the installer downloads it.
 
-**To update**, run the new installer and choose **Do not uninstall**. Your settings, connected assistants and startup entry stay. The other choice, **Uninstall before installing**, removes the startup entry and the assistant connections.
+**To update or repair**, run an installer again. Your settings, connected assistants and startup entry stay, even while the app is open. An older installer changes nothing. There are no automatic updates yet.
 
 ## Use
 
@@ -37,6 +39,8 @@ Click the WTFS icon beside the clock. The same controls open as a full window or
 ### PC sound
 
 In **PC sound**, pick a Windows output you do not use and a room, then select that output in Windows: every program now plays in the room. When you choose another output, the speaker is released after 60 seconds and goes back to what it was playing. Without a spare output, **Send current sound** copies what the PC plays to a room.
+
+A room in a group takes the whole group along. The app names those rooms first, and **Only in** plays in the chosen room alone, which joins its group again afterwards.
 
 The sound arrives with a delay. It suits music, not video or games.
 
@@ -56,16 +60,21 @@ What an assistant cannot do:
 
 - set a volume above your cap, which starts at 60 and changes only in the app
 - pair or separate speakers
-- play web addresses, or rename rooms and change lights and locks, unless you allow it under Settings, Assistants
+- play or save web addresses, or change a room's name, lights, locks, line-in and autoplay, unless you allow it under Settings, Assistants
 
 PC sound tools need the tray app to be running.
+
+### Sonos 27mcp
+
+The same page can connect an assistant to Sonos 27mcp, the official Sonos server, alone or together with WTFSONOS. It can also find music in your streaming services. It needs a Sonos sign-in, which the assistant keeps, it goes through the Sonos cloud, and it does not follow your volume cap. WTFSONOS only writes the address into the assistant's settings file. For Claude Desktop it opens the connectors page of your account instead.
 
 ## Privacy
 
 - WTFSONOS sends nothing to its authors or to Sonos. It has no account, telemetry or update check of its own.
 - It talks to your speakers on your own network. Album art comes from the speakers. PC sound and announcements are served from your PC, only to the speakers that are to play them.
 - Settings, presets, recently played items and searches are files in `%APPDATA%\io.github.parthalon025.wtfsonos`. The interface's browser cache is in `%LOCALAPPDATA%\io.github.parthalon025.wtfsonos`.
-- The diagnostics page stays on your PC.
+- Before an assistant's settings file is changed, a copy goes to the data folder. It can hold keys of other servers. An uninstall deletes the copies, also when you keep your settings.
+- The diagnostics page and the log stay on your PC.
 - **An AI assistant you connect** reads room names, titles and what is playing, and handles them the way that assistant handles everything else, which may mean sending them to its provider.
 - Links to help or the project page open in your browser only when you click them.
 
@@ -92,20 +101,23 @@ The command returns before the uninstall has finished. A silent uninstall cannot
 netsh advfirewall firewall delete rule name=all program="$env:LOCALAPPDATA\WTFSONOS\wtfsonos.exe"
 ```
 
+[SECURITY.md](SECURITY.md) lists everything the app contacts and listens on, and how to report a vulnerability.
+
 ## Development
 
-You need Rust, Node.js and the Visual Studio C++ build tools. `node scripts/check.mjs` runs every check. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organised.
+You need Rust, Node.js and the Visual Studio C++ build tools. `node scripts/check.mjs` runs every check. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organized.
 
 | To | Run |
 |---|---|
 | Build the installer | `npm ci` in `ui`, then `ui\node_modules\.bin\tauri.cmd build` |
-| Update the third-party licences | `node src-tauri/installer/licenses.mjs` |
+| Update the third-party licenses | `node src-tauri/installer/licenses.mjs` |
 | Test install and uninstall on a PC without WTFSONOS | `node src-tauri/installer/acceptance.mjs run <setup.exe>` |
+| Test an update on a PC without WTFSONOS | `node src-tauri/installer/acceptance.mjs upgrade <old-setup.exe> <new-setup.exe>` |
 
 The acceptance test records files, registry, startup entries, sound outputs, firewall rules and assistant configurations, installs, waits while you use the app, uninstalls and compares. Any difference fails.
 
 A tag `vX.Y.Z` that matches the version in `ui/package.json` makes a draft release with an unsigned installer and its SHA-256 sum.
 
-## Licence
+## License
 
 [MIT](LICENSE). The software WTFSONOS includes is listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
