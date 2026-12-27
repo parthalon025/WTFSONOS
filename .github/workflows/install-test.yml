@@ -83,7 +83,7 @@ jobs:
         run: |
           # Without names nothing new can be reached. The runner bridges the few minutes.
           if ('${{ matrix.internet }}' -eq 'offline') {
-            $adapters = Get-NetAdapter | Where-Object Status -eq Up
+            $adapters = Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses
             $adapters | Set-DnsClientServerAddress -ServerAddresses 127.0.0.1
             Clear-DnsClientCache
           }

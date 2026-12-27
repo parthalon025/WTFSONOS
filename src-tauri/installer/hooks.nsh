@@ -432,6 +432,8 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
     ${For} $1 1 4
       Sleep 500
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Search\JumplistData" "${BUNDLEID}"
+      ; Windows notes that it told the person about the new startup app.
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\RunNotification" "StartupTNoti${PRODUCTNAME}"
     ${Next}
   ${EndIf}
 !macroend

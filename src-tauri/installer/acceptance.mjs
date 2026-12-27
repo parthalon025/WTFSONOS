@@ -40,6 +40,8 @@ export const IGNORED = [
   { section: 'registry', pattern: /\\Search\\RecentApps\\/i },
   // Windows Security, which signs itself up for notifications some minutes after Windows starts.
   { section: 'registry', pattern: /\\PushNotifications\\Backup\\Microsoft\.SecHealthUI_\w+!SecHealthUI$/i },
+  // The sender of Windows' own messages about startup apps, of any program.
+  { section: 'registry', pattern: /\\Notifications\\Settings\\Windows\.SystemToast\.StartupApp$/i },
   // The downloaded installer itself, which stays where the user saved it.
   { section: 'registry', pattern: /\\MuiCache \| .*-setup\.exe\./i },
 ];
