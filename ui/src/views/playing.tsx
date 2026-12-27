@@ -80,7 +80,7 @@ function Transport({ group, name }: { group: Group; name: string }) {
       {actions.repeat && (
         <IconButton
           label={REPEAT_LABEL[repeat]}
-          icon="repeat"
+          icon={repeat === 'one' ? 'repeatOne' : 'repeat'}
           aria-pressed={repeat !== 'off'}
           onClick={() => void run('set_repeat', { room, mode: NEXT_REPEAT[repeat] })}
         />
@@ -178,7 +178,7 @@ function Sources({ group, system }: { group: Group; system: System }) {
 }
 
 export function Playing({ system }: { system: System }) {
-  const { group, run, show, say } = useApp();
+  const { group, run, show } = useApp();
   if (!group) return null;
   const name = groupName(group, system.rooms);
   const { track, source, actions, crossfade } = group.playback;
@@ -226,18 +226,6 @@ export function Playing({ system }: { system: System }) {
       <SleepTimer group={group} />
       <Sources group={group} system={system} />
       <div className="row">
-        {/* Only what comes from a queue or a station can be found again. */}
-        {track && (source.kind === 'queue' || source.kind === 'radio') && (
-          <Button
-            onClick={() =>
-              void run('add_playing_to_favorites', { room: group.coordinator }).then((done) => {
-                if (done) say(`${track.station ?? track.title} added to favorites.`);
-              })
-            }
-          >
-            Add to favorites
-          </Button>
-        )}
         <Button
           icon="queue"
           onClick={() => {

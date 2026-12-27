@@ -32,6 +32,7 @@
   --color-well: var(--color-bar);
   --color-line-strong: var(--color-bar-line);
   --color-focus: var(--color-bar-ink);
+  --color-on-ink: var(--color-bar);
 
   grid-area: bar;
   display: flex;
@@ -68,6 +69,11 @@
   background: transparent;
   color: var(--color-ink-muted);
   cursor: pointer;
+}
+
+/* Inside the button: at the edge of the window the ring around it would be cut off. */
+.nav button:focus-visible {
+  outline-offset: calc(-1 * var(--stroke-focus));
 }
 
 .nav button:hover {

@@ -1,7 +1,7 @@
 // The flyout and the full window: the same views in two frames.
 import { useEffect, useRef } from 'react';
 
-import { Button, IconButton } from '../components/controls';
+import { Button, focusHeading, IconButton } from '../components/controls';
 import { Notice, Toasts } from '../components/feedback';
 import { Icon, type IconName } from '../components/Icon';
 import { Art, GroupPicker, GroupVolume, PlayButton } from '../components/playback';
@@ -214,10 +214,7 @@ export function Shell({ window: kind }: { window: 'flyout' | 'main' }) {
     lastView.current = view;
     if (!content.current) return;
     content.current.scrollTop = 0;
-    const heading = content.current.querySelector('h2');
-    if (!heading || document.activeElement !== document.body) return;
-    heading.tabIndex = -1;
-    heading.focus();
+    if (document.activeElement === document.body) focusHeading(content.current);
   }, [view, run]);
 
   useEffect(() => {

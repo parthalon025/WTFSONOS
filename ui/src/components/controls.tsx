@@ -220,6 +220,37 @@ export function useRowFocus<T extends HTMLElement>(version: string | number) {
   return { list, focusAfter };
 }
 
+/**
+ * For a form that opens above or below the button that opened it: brings it into view with the
+ * keyboard in its first field, and goes back to that button when it closes.
+ */
+export function useFormFocus() {
+  const form = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    const element = form.current;
+    if (!element) return;
+    const opener = document.activeElement;
+    element.querySelector<HTMLElement>('input, select, textarea')?.focus({ preventScroll: true });
+    // jsdom has no layout.
+    if ('scrollIntoView' in element) element.scrollIntoView({ block: 'start' });
+    return () => {
+      const now = document.activeElement;
+      // Not when a person has gone on to something else, such as another row.
+      const here = now === document.body || element.contains(now);
+      if (here && opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
+  return form;
+}
+
+/** Moves the keyboard and screen readers to the heading of what has just come in place of the rest. */
+export function focusHeading(place: HTMLElement | null) {
+  const heading = place?.querySelector('h2');
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus();
+}
+
 /** How far a wheel turns before it counts as one step. */
 const WHEEL_NOTCH = 40;
 /** How long the page must rest before the wheel over a slider means the slider. */

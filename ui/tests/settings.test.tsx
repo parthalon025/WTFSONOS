@@ -77,6 +77,37 @@ test('an alarm is made for chosen days, switched off and deleted', async () => {
   expect(update?.args).not.toHaveProperty('alarm.soundTitle');
 });
 
+test('editing starts in the form and ends at the button that opened it', async () => {
+  const { user } = show();
+  await open(user, 'Alarms');
+  const edit = await screen.findByRole('button', { name: 'Edit 07:30 alarm in Greenhouse' });
+  await user.click(edit);
+  expect(screen.getByLabelText('Time')).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(edit).toHaveFocus();
+  await user.click(edit);
+  await user.click(screen.getByRole('button', { name: 'Save alarm' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('form', { name: 'Alarm' })).not.toBeInTheDocument();
+  });
+  expect(screen.getByRole('button', { name: 'Edit 07:30 alarm in Greenhouse' })).toHaveFocus();
+
+  // From one row to another, without closing the form in between.
+  await open(user, 'Presets');
+  await user.click(await screen.findByRole('button', { name: 'New preset' }));
+  const name = await screen.findByRole('textbox', { name: 'Preset name' });
+  expect(name).toHaveFocus();
+  const evening = screen.getByRole('button', { name: 'Edit Evening' });
+  await user.click(evening);
+  expect(screen.getByRole('textbox', { name: 'Preset name' })).toHaveValue('Evening');
+  expect(screen.getByRole('textbox', { name: 'Preset name' })).toHaveFocus();
+  // Every room has its own, so each says which.
+  expect(screen.getByRole('checkbox', { name: 'Set volume, Workshop' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Set volume, Greenhouse' })).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(evening).toHaveFocus();
+});
+
 test('a preset starts from the room and is applied', async () => {
   const { backend, user } = show();
   await open(user, 'Presets');

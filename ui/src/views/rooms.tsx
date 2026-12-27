@@ -2,6 +2,7 @@
 import { useState } from 'react';
 
 import { Button, Check, IconButton, Select, Slider, TextField } from '../components/controls';
+import { Confirm } from '../components/feedback';
 import { Icon } from '../components/Icon';
 import { GroupVolume, PlayButton, RoomVolume } from '../components/playback';
 import { type Group, type Preset, type Room, type RoomId, type System, useBackend } from '../contract';
@@ -270,6 +271,7 @@ function SavedGroups({ system }: { system: System }) {
   const backend = useBackend();
   const { run, say } = useApp();
   const presets = useLoad('presets', () => backend.call('list_presets'), ['presets']);
+  const [deleting, setDeleting] = useState<Preset | null>(null);
   const saved = presets.data?.filter((preset) => preset.item === null) ?? [];
   if (saved.length === 0) return null;
   const rooms = (preset: Preset) =>
@@ -297,11 +299,25 @@ function SavedGroups({ system }: { system: System }) {
             <IconButton
               label={`Delete ${preset.name}`}
               icon="trash"
-              onClick={() => void run('delete_preset', { id: preset.id })}
+              onClick={() => {
+                setDeleting(preset);
+              }}
             />
           </li>
         ))}
       </ul>
+      {deleting && (
+        <Confirm
+          title={`Delete ${deleting.name}?`}
+          action="Delete"
+          onClose={() => {
+            setDeleting(null);
+          }}
+          onConfirm={() => void run('delete_preset', { id: deleting.id })}
+        >
+          <p>The saved group is removed from this PC. The rooms stay as they are.</p>
+        </Confirm>
+      )}
     </section>
   );
 }

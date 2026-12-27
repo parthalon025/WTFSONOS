@@ -71,24 +71,26 @@ function Entries({ playlist, page, reload }: { playlist: Item; page: ItemPage; r
             item={item}
             extra={
               <>
-                <IconButton
-                  label={`Move ${item.title} up`}
-                  icon="up"
-                  data-action="up"
-                  disabled={index === 0}
-                  onClick={() => {
-                    move(index - 1, 'up');
-                  }}
-                />
-                <IconButton
-                  label={`Move ${item.title} down`}
-                  icon="down"
-                  data-action="down"
-                  disabled={index === page.total - 1}
-                  onClick={() => {
-                    move(index + 1, 'down');
-                  }}
-                />
+                <div className="pair">
+                  <IconButton
+                    label={`Move ${item.title} up`}
+                    icon="up"
+                    data-action="up"
+                    disabled={index === 0}
+                    onClick={() => {
+                      move(index - 1, 'up');
+                    }}
+                  />
+                  <IconButton
+                    label={`Move ${item.title} down`}
+                    icon="down"
+                    data-action="down"
+                    disabled={index === page.total - 1}
+                    onClick={() => {
+                      move(index + 1, 'down');
+                    }}
+                  />
+                </div>
                 <Button
                   data-action="remove"
                   onClick={() =>
@@ -251,7 +253,7 @@ export function Playlists() {
           ) : (
             <ul className="list" aria-label="Playlists">
               {items.map((item) => (
-                <ItemRow key={item.id} item={item} onOpen={setOpen} />
+                <ItemRow key={item.id} item={item} onOpen={setOpen} keepable />
               ))}
             </ul>
           )

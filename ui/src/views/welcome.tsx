@@ -1,8 +1,8 @@
 // The first steps: where the icon is, the rooms, and some music. Each can be skipped, and Settings
 // shows them again.
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
-import { Button } from '../components/controls';
+import { Button, focusHeading } from '../components/controls';
 import { Art, GroupPicker, GroupVolume, PlayButton } from '../components/playback';
 import type { System } from '../contract';
 import { groupName, sortRooms, sourceLabel } from '../format';
@@ -84,13 +84,21 @@ function PressPlay({ system }: { system: System | null }) {
 /** Shown once after the app was removed with its settings kept, and then installed again. */
 export function BackTogether() {
   const { show } = useApp();
+  const heading = useId();
+  const words = useId();
+  const place = useRef<HTMLDivElement>(null);
+  // There is one thing to do. A screen reader says the words above with its name.
+  useEffect(() => {
+    if (document.activeElement === document.body) place.current?.querySelector('button')?.focus();
+  }, []);
   return (
-    <div className="page back">
-      <h2>Back together</h2>
-      <p>Everything is just as you left it.</p>
+    <div className="page back" ref={place}>
+      <h2 id={heading}>Back together</h2>
+      <p id={words}>Everything is just as you left it.</p>
       <div className="row">
         <Button
           tone="primary"
+          aria-describedby={`${heading} ${words}`}
           onClick={() => {
             show('rooms');
           }}
@@ -107,6 +115,14 @@ const LAST = 2;
 export function Welcome() {
   const { system, group, settings, run, show, selectRoom } = useApp();
   const [step, setStep] = useState(0);
+  const page = useRef<HTMLDivElement>(null);
+  // The button that leads on stays the same, so without this nobody would hear that the page changed.
+  const lastStep = useRef(step);
+  useEffect(() => {
+    if (lastStep.current === step) return;
+    lastStep.current = step;
+    focusHeading(page.current);
+  }, [step]);
 
   const finish = () => {
     if (settings?.welcomed === false) {
@@ -116,7 +132,7 @@ export function Welcome() {
   };
 
   return (
-    <div className="page">
+    <div className="page" ref={page}>
       <p className="label">
         Step {step + 1} of {LAST + 1}
       </p>

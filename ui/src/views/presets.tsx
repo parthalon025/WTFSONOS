@@ -1,7 +1,16 @@
 // Presets: rooms, volumes, what to play and sound settings, recalled with one press.
 import { useState } from 'react';
 
-import { Button, Check, IconButton, Select, Slider, Switch, TextField } from '../components/controls';
+import {
+  Button,
+  Check,
+  IconButton,
+  Select,
+  Slider,
+  Switch,
+  TextField,
+  useFormFocus,
+} from '../components/controls';
 import { Confirm, Empty, Loaded } from '../components/feedback';
 import { useSavedMusic } from '../components/ItemList';
 import {
@@ -33,6 +42,7 @@ function PresetForm({
   const [name, setName] = useState(preset.name);
   const [rooms, setRooms] = useState(preset.rooms);
   const [item, setItem] = useState(preset.item);
+  const form = useFormFocus();
   const kept = preset.item && !content.some((each) => each.id === preset.item?.id) ? preset.item : null;
 
   const update = (id: string, next: Partial<PresetRoom>) => {
@@ -41,6 +51,7 @@ function PresetForm({
 
   return (
     <form
+      ref={form}
       className="card"
       aria-label="Preset"
       onSubmit={(event) => {
@@ -70,7 +81,11 @@ function PresetForm({
                 {entry && (
                   <div className="row">
                     <Check
-                      label="Set volume"
+                      label={
+                        <>
+                          Set volume<span className="visually-hidden">, {room.name}</span>
+                        </>
+                      }
                       checked={entry.volume !== null}
                       onChange={(checked) => {
                         update(room.id, { volume: checked ? room.volume : null });

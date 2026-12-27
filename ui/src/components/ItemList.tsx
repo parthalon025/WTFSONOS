@@ -26,7 +26,7 @@ export function useSavedMusic(): Item[] {
 }
 
 /** What can be done with one item, besides playing it now. */
-function More({ item, favorite, children }: { item: Item; favorite: boolean; children?: ReactNode }) {
+function More({ item, keepable, children }: { item: Item; keepable: boolean; children?: ReactNode }) {
   const backend = useBackend();
   const { run, say, room } = useApp();
   const playlists = useLoad('playlists', () => backend.call('list_playlists'), ['playlists']);
@@ -44,7 +44,7 @@ function More({ item, favorite, children }: { item: Item; favorite: boolean; chi
           <Button onClick={() => void enqueue('add', `${item.title} added to the queue.`)}>
             Add to queue
           </Button>
-          {!favorite && (
+          {keepable && (
             <Button
               onClick={() =>
                 void run('add_favorite', { item: item.id }).then((done) => {
@@ -95,7 +95,7 @@ export function ItemRow({
   onOpen,
   extra,
   lead,
-  favorite = false,
+  keepable = false,
 }: {
   item: Item;
   onOpen?: ((item: Item) => void) | undefined;
@@ -103,8 +103,8 @@ export function ItemRow({
   extra?: ReactNode;
   /** Shown before the art, such as a checkbox. */
   lead?: ReactNode;
-  /** It is a favorite already. */
-  favorite?: boolean;
+  /** Offers to add it to the favorites. Real speakers have confirmed that for Sonos playlists only. */
+  keepable?: boolean;
 }) {
   const { run, say, room, system } = useApp();
   const [open, setOpen] = useState(false);
@@ -161,7 +161,7 @@ export function ItemRow({
       </div>
       {open && (
         <div className="panel">
-          <More item={item} favorite={favorite}>
+          <More item={item} keepable={keepable}>
             {extra}
           </More>
         </div>

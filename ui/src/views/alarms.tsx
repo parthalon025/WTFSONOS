@@ -1,7 +1,16 @@
 // Alarms and the clock they use.
 import { useState } from 'react';
 
-import { Button, Check, IconButton, Select, Setting, Switch, TextField } from '../components/controls';
+import {
+  Button,
+  Check,
+  IconButton,
+  Select,
+  Setting,
+  Switch,
+  TextField,
+  useFormFocus,
+} from '../components/controls';
 import { Confirm, Empty, Loaded } from '../components/feedback';
 import { useSavedMusic } from '../components/ItemList';
 import {
@@ -36,6 +45,7 @@ function AlarmForm({
 }) {
   const { settings } = useApp();
   const [draft, setDraft] = useState(alarm);
+  const form = useFormFocus();
   const change = (next: Partial<AlarmSettings>) => {
     setDraft({ ...draft, ...next });
   };
@@ -45,6 +55,7 @@ function AlarmForm({
 
   return (
     <form
+      ref={form}
       className="card"
       aria-label="Alarm"
       onSubmit={(event) => {

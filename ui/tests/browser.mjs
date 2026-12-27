@@ -1,5 +1,5 @@
-// What only a real browser can tell: that nothing scrolls behind the frame, and that Windows high
-// contrast stays readable. It drives the installed Edge or Chrome over the pretend backend.
+// What only a real browser can tell: that nothing scrolls behind the frame, that a form comes into view,
+// and that colours stay readable, also in Windows high contrast. It drives the installed Edge or Chrome over the pretend backend.
 //
 //   npm run test:browser [folder for screenshots]
 import assert from 'node:assert/strict';
@@ -27,6 +27,20 @@ function browserPath() {
   const program = found.find((file) => existsSync(file));
   if (!program) throw new Error('This check needs Microsoft Edge or Google Chrome.');
   return program;
+}
+
+/** The contrast of two colours as the browser writes them, `rgb(…)`, by the formula of WCAG. */
+function contrast(...colors) {
+  const [light, dark] = colors
+    .map((color) => {
+      const [r, g, b] = color.match(/[\d.]+/g).map((part) => {
+        const value = part / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    })
+    .toSorted((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
 }
 
 /** Waits for a value, at most ten seconds. */
@@ -107,8 +121,10 @@ async function main() {
     );
     page = await connect(port);
     const { send, read } = page;
+    // Without a window of its own the page would never count as focused, and show no focus ring.
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true });
 
-    const show = async ({ window, width, height }, media = []) => {
+    const show = async ({ window, width, height }, media = [], ready = '.card') => {
       await send('Emulation.setDeviceMetricsOverride', {
         width,
         height,
@@ -117,7 +133,7 @@ async function main() {
       });
       await send('Emulation.setEmulatedMedia', { features: media });
       await send('Page.navigate', { url: `${address}?window=${window}` });
-      await until(`the ${window} window`, () => read(`document.querySelector('.card') !== null`));
+      await until(`the ${window} window`, () => read(`document.querySelector('${ready}') !== null`));
     };
     /** Presses the button with this text. */
     const press = async (text, within = 'body') => {
@@ -163,6 +179,75 @@ async function main() {
     assert.equal(wide, 0, `flyout: the list of playlists is ${wide} pixels too wide`);
     await picture('flyout-add-to-playlist');
 
+    // The form opens above the list, so it has to come into view. The window is low, so that it is not.
+    for (const [view, form] of [
+      ['Alarms', 'Alarm'],
+      ['Presets', 'Preset'],
+    ]) {
+      await show({ ...FLYOUT, height: 380 });
+      await press('More', '.nav');
+      await press(view, '.content');
+      const edit = `document.querySelector('.content [aria-label^="Edit "]')`;
+      await until('a row', () => read(`${edit} !== null`));
+      await read(`(() => {
+        const content = document.querySelector('.content');
+        content.scrollTop = content.scrollHeight;
+        ${edit}.focus();
+        ${edit}.click();
+      })()`);
+      await sleep(150);
+      const [top, bottom, high, inside] = await read(`(() => {
+        const [all, form] = ['.content', '[aria-label="${form}"]'].map((part) => document.querySelector(part));
+        const [view, first] = [all.getBoundingClientRect(), form.querySelector('input').getBoundingClientRect()];
+        return [first.top - view.top, first.bottom - view.top, view.height, form.contains(document.activeElement)];
+      })()`);
+      assert.ok(inside, `${view}: the keyboard is in the form`);
+      assert.ok(top >= 0 && bottom <= high, `${view}: the first field is in view, not at ${top} of ${high}`);
+      await picture(`flyout-edit-${form}`);
+    }
+
+    // The ring of a focused tab must not lie outside the window, where nobody sees it.
+    for (const size of [FLYOUT, { ...MAIN, width: 560 }]) {
+      await show(size);
+      const [style, offset] = await read(`(() => {
+        const tab = document.querySelectorAll('.nav button')[2];
+        tab.focus();
+        const { outlineStyle, outlineOffset } = getComputedStyle(tab);
+        return [outlineStyle, parseFloat(outlineOffset)];
+      })()`);
+      assert.equal(style, 'solid', `${size.window}: the focused tab has a ring`);
+      assert.ok(offset < 0, `${size.window}: the ring is inside the tab`);
+      await picture(`${size.window}-focus`);
+    }
+
+    // The screen after a reinstall is black in both themes.
+    // Without this, scripts are not run before the page.
+    await send('Page.enable');
+    const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `window.mockSetup = (backend) =>
+        backend.call('change_setting', { change: { setting: 'cameBack', value: true } });`,
+    });
+    for (const scheme of ['light', 'dark']) {
+      for (const size of [FLYOUT, MAIN]) {
+        await show(size, [{ name: 'prefers-color-scheme', value: scheme }], '.page.back');
+        const pairs = await read(`['h2', 'p', 'button'].map((part) => {
+          const found = document.querySelector('.page.back ' + part);
+          const { color, backgroundColor } = getComputedStyle(found);
+          const page = getComputedStyle(found.closest('.page')).backgroundColor;
+          return [part, color, part === 'button' ? backgroundColor : page];
+        })`);
+        for (const [part, ink, ground] of pairs) {
+          const ratio = contrast(ink, ground);
+          assert.ok(
+            ratio >= 4.5,
+            `${scheme}, ${size.window}, Back together: ${part} has a contrast of ${ratio}`,
+          );
+        }
+        await picture(`${size.window}-${scheme}-back`);
+      }
+    }
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+
     for (const scheme of ['light', 'dark']) {
       await show(MAIN, [
         { name: 'forced-colors', value: 'active' },
@@ -192,7 +277,7 @@ async function main() {
       assert.equal(title, detail, `${scheme}: the title and the artist of the current track have one color`);
       await picture(`contrast-${scheme}-Queue`);
     }
-    console.log('The interface fits its windows, and high contrast is readable.');
+    console.log('The interface fits its windows, and its colours are readable, also in high contrast.');
   } finally {
     await page?.send('Browser.close').catch(() => {});
     page?.close();

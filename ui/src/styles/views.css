@@ -33,6 +33,13 @@
   justify-content: flex-end;
 }
 
+/* Buttons that belong together stay side by side. */
+.pair {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
 .row > .grow {
   flex: 1;
 }
@@ -428,6 +435,7 @@ dialog::backdrop {
   --color-well: var(--color-bar);
   --color-line-strong: var(--color-bar-line);
   --color-focus: var(--color-bar-ink);
+  --color-on-ink: var(--color-bar);
 
   justify-content: center;
   min-height: 100%;

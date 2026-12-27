@@ -99,6 +99,15 @@ test('tick rooms to group them, then move the group volume, save the group and u
   expect(
     await screen.findByRole('slider', { name: 'Volume, group Workshop + Greenhouse' }),
   ).toBeInTheDocument();
+
+  // There is no way back, so it asks, as Presets does for the same thing.
+  await user.click(within(saved).getByRole('button', { name: 'Delete Downstairs' }));
+  expect(sent(backend).map(({ command }) => command)).not.toContain('delete_preset');
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  expect(sent(backend).at(-1)?.command).toBe('delete_preset');
+  await waitFor(() => {
+    expect(screen.queryByText('Downstairs')).not.toBeInTheDocument();
+  });
 });
 
 test('music moves to another room', async () => {
@@ -119,7 +128,11 @@ test('now playing offers only what the source allows', async () => {
   await user.click(screen.getByRole('button', { name: 'Next track' }));
   expect(await screen.findByRole('heading', { name: 'Track 3' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Repeat: off' }));
-  expect(await screen.findByRole('button', { name: 'Repeat: all' })).toHaveAttribute('aria-pressed', 'true');
+  const all = await screen.findByRole('button', { name: 'Repeat: all' });
+  expect(all).toHaveAttribute('aria-pressed', 'true');
+  const icon = all.innerHTML;
+  await user.click(all);
+  expect((await screen.findByRole('button', { name: 'Repeat: one track' })).innerHTML).not.toBe(icon);
   // Going through the choices sets nothing.
   await user.selectOptions(screen.getByRole('combobox', { name: 'Sleep timer' }), '15 minutes');
   await user.selectOptions(screen.getByRole('combobox', { name: 'Sleep timer' }), '30 minutes');
@@ -560,7 +573,8 @@ test('the first start shows the icon, the rooms and play, and can be skipped', a
   const first = show('flyout', backend);
   expect(await screen.findByRole('heading', { name: /beside the clock/ })).toBeInTheDocument();
   await first.user.click(screen.getByRole('button', { name: 'Next' }));
-  expect(await screen.findByRole('heading', { name: 'Your 6 rooms are here' })).toBeInTheDocument();
+  // So that a screen reader says what the step is.
+  expect(await screen.findByRole('heading', { name: 'Your 6 rooms are here' })).toHaveFocus();
   await first.user.click(screen.getByRole('button', { name: 'Next' }));
   expect(screen.getByText(/Windows asks whether to let WTFSONOS on your network/)).toBeInTheDocument();
   await first.user.click(screen.getByRole('button', { name: 'Pause Workshop' }));
@@ -584,6 +598,10 @@ test('after coming back, the app says so once', async () => {
   const { user } = show('flyout', backend);
   expect(await screen.findByRole('heading', { name: 'Back together' })).toBeInTheDocument();
   expect(screen.getByText('Everything is just as you left it.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Open' })).toHaveAccessibleDescription(
+    'Back together Everything is just as you left it.',
+  );
 
   await user.click(screen.getByRole('button', { name: 'Open' }));
   expect(await screen.findByRole('slider', { name: 'Volume, Workshop' })).toBeInTheDocument();
@@ -596,29 +614,27 @@ test('after coming back, the app says so once', async () => {
   expect(screen.queryByRole('heading', { name: 'Back together' })).not.toBeInTheDocument();
 });
 
-test('anything that can be played is added to favorites, and so is what plays', async () => {
+// No other kind of favorite is confirmed on real speakers yet.
+test('a playlist can be added to favorites, and nothing else is offered', async () => {
   const { backend, user } = show();
   await open(user, 'Now playing');
-  await user.click(await screen.findByRole('button', { name: 'Add to favorites' }));
-  expect(sent(backend).at(-1)).toEqual({
-    command: 'add_playing_to_favorites',
-    args: { room: 'workshop' },
-  });
+  expect(await screen.findByRole('button', { name: 'Show queue' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Add to favorites' })).not.toBeInTheDocument();
 
+  const more = async (list: string) => {
+    const items = await screen.findByRole('list', { name: list });
+    const [first] = within(items).getAllByRole('button', { name: /^More for / });
+    if (!first) throw new Error(`nothing in ${list}`);
+    await user.click(first);
+    return within(items);
+  };
   await open(user, 'Music');
-  const favorites = await screen.findByRole('list', { name: 'Favorites' });
-  const first = within(favorites).getAllByRole('button', { name: /^More for / })[0];
-  if (!first) throw new Error('no favorite');
-  await user.click(first);
-  // It is a favorite already.
-  expect(within(favorites).queryByRole('button', { name: 'Add to favorites' })).not.toBeInTheDocument();
-
+  expect((await more('Favorites')).queryByRole('button', { name: 'Add to favorites' })).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Radio' }));
-  const stations = await screen.findByRole('list', { name: 'Radio stations' });
-  const station = within(stations).getAllByRole('button', { name: /^More for / })[0];
-  if (!station) throw new Error('no station');
-  await user.click(station);
-  await user.click(within(stations).getByRole('button', { name: 'Add to favorites' }));
+  expect((await more('Radio stations')).queryByRole('button', { name: 'Add to favorites' })).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Playlists' }));
+  await user.click((await more('Playlists')).getByRole('button', { name: 'Add to favorites' }));
   expect(sent(backend).at(-1)?.command).toBe('add_favorite');
   expect(await screen.findByText(/added to favorites\.$/)).toBeInTheDocument();
 });

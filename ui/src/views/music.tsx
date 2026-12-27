@@ -26,34 +26,35 @@ function Favorites() {
     <Loaded {...favorites}>
       {(items) =>
         items.length === 0 ? (
-          <Empty>No favorites yet. Use More on anything you can play, then Add to favorites.</Empty>
+          <Empty>No favorites yet. Under Playlists, use More on one, then Add to favorites.</Empty>
         ) : (
           <ul className="list" aria-label="Favorites" ref={list}>
             {items.map((item, index) => (
               <ItemRow
                 key={item.id}
                 item={item}
-                favorite
                 extra={
                   <>
-                    <IconButton
-                      label={`Move ${item.title} up`}
-                      icon="up"
-                      data-action="up"
-                      disabled={index === 0}
-                      onClick={() => {
-                        reorder(items, index, index - 1);
-                      }}
-                    />
-                    <IconButton
-                      label={`Move ${item.title} down`}
-                      icon="down"
-                      data-action="down"
-                      disabled={index === items.length - 1}
-                      onClick={() => {
-                        reorder(items, index, index + 1);
-                      }}
-                    />
+                    <div className="pair">
+                      <IconButton
+                        label={`Move ${item.title} up`}
+                        icon="up"
+                        data-action="up"
+                        disabled={index === 0}
+                        onClick={() => {
+                          reorder(items, index, index - 1);
+                        }}
+                      />
+                      <IconButton
+                        label={`Move ${item.title} down`}
+                        icon="down"
+                        data-action="down"
+                        disabled={index === items.length - 1}
+                        onClick={() => {
+                          reorder(items, index, index + 1);
+                        }}
+                      />
+                    </div>
                     <Button
                       onClick={() => {
                         focusAfter({ row: index, action: 'more' });
