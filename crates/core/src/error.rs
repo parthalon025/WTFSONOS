@@ -53,6 +53,9 @@ pub enum Error {
     NewerData,
     #[error("Windows sound failed: {0}.")]
     PcAudio(String),
+    /// Only another process, such as the MCP server, can see this.
+    #[error("WTFSONOS is not running on this PC.")]
+    AppNotRunning,
     #[error("Windows refused the request: {0}.")]
     System(String),
 }
@@ -76,7 +79,7 @@ impl Error {
             Self::AssistantNotAllowed(_) => ErrorKind::AssistantNotAllowed,
             Self::Refused { .. } | Self::BadResponse(_) => ErrorKind::SpeakerError,
             Self::Storage(_) | Self::NewerData => ErrorKind::Storage,
-            Self::PcAudio(_) => ErrorKind::PcAudio,
+            Self::PcAudio(_) | Self::AppNotRunning => ErrorKind::PcAudio,
             Self::System(_) => ErrorKind::System,
         }
     }
@@ -108,6 +111,7 @@ impl Error {
             Self::Storage(_) => "Check that your disk is not full, then try again.",
             Self::NewerData => "Install the latest version of WTFSONOS.",
             Self::PcAudio(_) => "Choose another output, or reconnect this one.",
+            Self::AppNotRunning => "Start WTFSONOS, then try again.",
             Self::System(_) => "Try again. If it keeps happening, restart WTFSONOS.",
         }
     }

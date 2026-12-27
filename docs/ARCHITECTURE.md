@@ -128,6 +128,8 @@ The shell opens `index.html?window=flyout`, `main` or `mini`, with the same name
 
 The tray app calls `pc_audio::start`. The MCP server is another process, so it calls `connect_to_app`, which reaches the tray app through a local channel that `serve_to_assistants` provides. `restore_everything` is for uninstall and works without the app.
 
+`crates/pc-audio/src/engine.rs` decides when a room plays PC sound. A room in a group plays it with the whole group. When a person starts something else in the room, it stays theirs until the output is selected or used anew. Call `stop` before the app quits, so that the room gets its music back; otherwise the next start puts back the source, without music. No automatic test changes Windows: run `cargo test -p wtfsonos-pc-audio -- --ignored` by hand to read this PC's real outputs.
+
 ## Lanes and file ownership
 
 Edit only your own files. For anything else, make the smallest change that works and report it.
