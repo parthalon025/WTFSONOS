@@ -1,0 +1,4 @@
+# Everything started by cargo (tests, `cargo run`, `tauri dev`) may only talk to 127.0.0.1.
+# To try a development build on real speakers, set WTFSONOS_LOOPBACK_ONLY=0 yourself.
+[env]
+WTFSONOS_LOOPBACK_ONLY = "1"

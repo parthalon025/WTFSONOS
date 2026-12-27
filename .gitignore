@@ -5,3 +5,4 @@ dist/
 .env*
 # This PC's speaker helper: holds local addresses, never published
 /local/
+/src-tauri/gen/

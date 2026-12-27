@@ -1,0 +1,33 @@
+.app {
+  max-width: var(--content);
+  margin-inline: auto;
+  padding: var(--space-6);
+}
+
+.app h1 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-heading);
+  font-weight: var(--weight-strong);
+}
+
+.rooms {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rooms li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block: var(--space-3);
+  border-top: var(--stroke-hair) solid var(--color-line);
+}
+
+.rooms .name {
+  flex: 1;
+}
+
+.rooms .playing {
+  color: var(--color-ink-muted);
+}

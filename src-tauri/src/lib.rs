@@ -1,0 +1,69 @@
+//! The WTFSONOS program: tray app, MCP server and uninstall clean-up in one executable.
+
+pub mod app;
+mod app_commands;
+mod cleanup;
+mod mcp;
+mod speaker_commands;
+mod state;
+
+use std::process::ExitCode;
+
+pub use state::AppState;
+
+/// What this process was started to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    App,
+    /// `wtfsonos mcp`: serve MCP over standard input and output.
+    Mcp,
+    /// `wtfsonos --uninstall-cleanup`: undo every change to Windows. The uninstaller runs it.
+    Cleanup,
+}
+
+impl Mode {
+    pub fn from_args(mut args: impl Iterator<Item = String>) -> Self {
+        match args.next().as_deref() {
+            Some("mcp") => Self::Mcp,
+            Some("--uninstall-cleanup") => Self::Cleanup,
+            _ => Self::App,
+        }
+    }
+}
+
+/// Decides the mode before any window or single-instance code runs.
+pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
+    let result = match Mode::from_args(args) {
+        Mode::App => app::run(),
+        Mode::Mcp => mcp::run(),
+        Mode::Cleanup => cleanup::run(),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error} {}", error.next_step());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The modes without a window bring their own runtime.
+fn block_on<T>(work: impl Future<Output = wtfsonos_core::Result<T>>) -> wtfsonos_core::Result<T> {
+    tokio::runtime::Runtime::new()
+        .map_err(|e| wtfsonos_core::Error::System(e.to_string()))?
+        .block_on(work)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_argument_picks_the_mode() {
+        let mode = |args: &[&str]| Mode::from_args(args.iter().map(|a| (*a).to_owned()));
+        assert_eq!(mode(&[]), Mode::App);
+        assert_eq!(mode(&["mcp"]), Mode::Mcp);
+        assert_eq!(mode(&["--uninstall-cleanup"]), Mode::Cleanup);
+        assert_eq!(mode(&["--minimized", "mcp"]), Mode::App);
+    }
+}

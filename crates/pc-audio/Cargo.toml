@@ -1,0 +1,38 @@
+[package]
+name = "wtfsonos-pc-audio"
+description = "Sends Windows sound to a Sonos room"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# An in-memory stand-in for tests of the shell and the MCP server.
+fake = []
+
+[dependencies]
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+wtfsonos-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wasapi.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Devices_FunctionDiscovery",
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+wtfsonos-fake.workspace = true
+
+[lints]
+workspace = true

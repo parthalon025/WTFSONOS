@@ -1,0 +1,59 @@
+/*
+ * Every visual value in the interface. This is the only file where a raw colour, size or duration
+ * may appear: `npm run tokens` checks the rest. Each colour gives its light value, then its dark one.
+ */
+:root {
+  color-scheme: light dark;
+
+  --color-paper: light-dark(#fafafa, #121212);
+  --color-surface: light-dark(#ffffff, #1b1b1b);
+  --color-ink: light-dark(#0a0a0a, #f2f2f2);
+  --color-ink-muted: light-dark(#5c5c5c, #a8a8a8);
+  --color-line: light-dark(#e2e2e2, #333333);
+  /* Borders of controls need 3 to 1 against the surface. */
+  --color-line-strong: light-dark(#858585, #7a7a7a);
+  /* For marks, bars and dots. It is too pale for words on paper: use --color-accent-text. */
+  --color-accent: light-dark(#e8721a, #f08a3c);
+  --color-accent-text: light-dark(#84400d, #f5a263);
+  --color-focus: light-dark(#0a0a0a, #f2f2f2);
+
+  --font-sans: 'Geist Variable', 'Segoe UI Variable', 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Cascadia Mono', monospace;
+  --text-small: 0.8125rem;
+  --text-body: 0.9375rem;
+  --text-heading: 1.25rem;
+  --weight-body: 400;
+  --weight-strong: 600;
+  --leading-body: 1.5;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --stroke-hair: 1px;
+  --stroke-focus: 2px;
+  /* The smallest control in the full window. */
+  --control: 2.75rem;
+  --content: 60rem;
+
+  --duration-quick: 120ms;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-quick: 0ms;
+  }
+}

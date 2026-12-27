@@ -1,0 +1,192 @@
+# Architecture
+
+WTFSONOS is one Windows program. It talks to Sonos speakers over local UPnP, plays PC sound on them, and serves MCP to AI assistants. The specification is issue 1.
+
+## Modules
+
+```
+ui/                  React. Calls the Backend interface, nothing else.
+   | Tauri commands and events
+src-tauri/           The program. Windows, tray, hotkeys, start modes.
+   |            \
+   |             crates/mcp        MCP tools, connecting AI clients
+   |            /        \
+crates/pc-audio ----------+        Windows sound, clips, local web server
+   |
+crates/core          Every speaker command. No Windows code, no interface code.
+
+crates/fake-sonos    A pretend household on 127.0.0.1. Tests only.
+```
+
+The program has three start modes, chosen in `src-tauri/src/lib.rs` before any window or single-instance code:
+
+| Command | Mode |
+|---|---|
+| `wtfsonos.exe` | Tray app |
+| `wtfsonos.exe mcp` | MCP over standard input and output. A separate process for each client. |
+| `wtfsonos.exe --uninstall-cleanup` | Undo every change to Windows |
+
+### Inside the core
+
+| File | Does |
+|---|---|
+| `commands.rs` | The list of all commands. See "The contract". |
+| `controller/` | The `Controller` trait and `SonosController`, one file per topic |
+| `household.rs` | Sends a request to a room, a coordinator, one player or any speaker. Repairs a stale topology and retries once. Enforces assistant limits. |
+| `soap/` | One request to one speaker: envelope, escaping, timeout, UPnP-off detection |
+| `topology.rs` | Parses `ZoneGroupState`. Folds bonded speakers into rooms. |
+| `discovery.rs` | The `Discovery` trait |
+| `didl.rs` | Reads and writes DIDL-Lite, and `H:MM:SS` times |
+| `store.rs` | JSON files in `%APPDATA%\io.github.parthalon025.wtfsonos` |
+| `clips.rs` | The `ClipHost` trait, implemented by `pc-audio` |
+| `error.rs`, `events.rs`, `types/` | Errors, event names and every shared type |
+
+## The contract
+
+`crates/core/src/commands.rs` holds two tables. Everything else is generated from them:
+
+- the `Controller` trait, and its implementation, which calls the function `name` in the module the table lists it under
+- one Tauri command per row
+- `ui/src/contract/bindings.ts`, with every type, command and event
+
+**To write a command**, replace the body of its function. A function that is not written returns `Error::NotImplemented`. `controller/control/playback.rs` has `play` as an example, and `src-tauri/src/app_commands/settings.rs` has one for the app.
+
+**To change the contract**, edit the table or a type, run `node scripts/check.mjs --update-bindings`, and follow the compiler: Rust and the mock backend both stop building until they match. Report the change to the other lanes.
+
+Rules:
+
+- **Rooms.** A `RoomId` is the id of the room's primary player. Every command takes a room, never an address or a group id. A group command works from any room in the group.
+- **JSON** is camelCase. Command names are snake_case.
+- **Lists** count from 0. UPnP counts from 1: convert next to the request.
+- **Editing a list** needs the `updateId` of the page it was read from. An outdated one gives `ListChanged`.
+- **Item ids** are opaque. `play_item` accepts any `Item.id`, whichever list it came from.
+- **Text from speakers** (titles, room names) is untrusted.
+- **Events.** The interface shows what `system-changed` says. A command does not return the new state.
+
+### Errors
+
+A command fails with an `ErrorReport`: `kind`, `message` (what happened) and `nextStep` (what to do). Rust code returns `Error`. Never put an address or a speaker id in an error.
+
+### Requests to speakers
+
+Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in a command.
+
+| `To` | For |
+|---|---|
+| `Room` | Volume, sound, device settings, joining, leaving |
+| `Coordinator` | Playback, queue, group volume |
+| `Player` | One exact speaker, such as a satellite |
+| `Any` | Household lists: favorites, playlists, alarms |
+
+`call` adds `InstanceID`, escapes values and turns error codes into `Error`. After error 701, 712 or 800 from a group command, or when no connection was made, it reads the topology again. It resends once, and only if the target changed. A request that timed out is never resent, because the speaker may have acted on it. Call `household.refresh()` after a command that changes groups or bonding.
+
+### Limits on assistants
+
+`Caller::Assistant` is set only by the MCP mode. `household.rs` then:
+
+- lowers any volume in `SetVolume`, `SetGroupVolume`, `SetAutoplayVolume`, `CreateAlarm` and `UpdateAlarm` to the cap, read from the settings each time
+- refuses bonding, relative volume, fixed output and the speaker's volume limit
+- refuses renaming, status light and touch lock unless `allowRoomSetup` is on
+
+Three things it cannot see, which the lanes must handle and test:
+
+1. `SetGroupVolume` moves rooms in proportion, so one room can pass the cap while the group stays below it. `volume.rs` must read the rooms afterwards and lower them. The fake behaves this way.
+2. An adjustment by an assistant must read the volume and set an absolute one.
+3. The announcement service on port 1443 does not go through `call`. `announcements.rs` must apply the cap itself.
+
+### Data files
+
+`Store::update` takes a lock, reads the latest file, applies the change and swaps the file in one step. Several processes can use it at once. A damaged file, or one from a newer version, is an error and is left untouched. The rules for adding fields are on `store::Document`.
+
+| Document | Holds |
+|---|---|
+| `Settings` | The user's choices |
+| `Presets`, `History` | Presets; played items and searches |
+| `LastSystem` | The last known rooms. `get_system` writes it, `get_cached_system` reads it. |
+| `PcAudioRestore` | What to put back. **Write it before changing Windows.** |
+
+### Events
+
+Names are constants in `events.rs`. The shell sends them.
+
+| Event | When |
+|---|---|
+| `system-changed` | The poller read a different `System` |
+| `connection-changed` | The speakers stopped answering (a report) or answer again (null) |
+| `content-changed` | A command changed a list |
+| `settings-changed` | A setting was saved |
+| `pc-audio-changed` | `LocalPcAudio::changes` fired |
+| `navigate` | The tray menu asked for a page |
+
+The poller calls `get_system`, sends the event if it differs, then calls `Controller::maintain`, which holds locked volumes and records history.
+
+### Windows
+
+The shell opens `index.html?window=flyout`, `main` or `mini`, with the same name as the window's label. The interface reads it with `currentWindow()`. Album art is `http://art.localhost/<encoded ArtId>`, a Tauri URI scheme named `art` that calls `Controller::load_art`.
+
+### PC sound
+
+The tray app calls `pc_audio::start`. The MCP server is another process, so it calls `connect_to_app`, which reaches the tray app through a local channel that `serve_to_assistants` provides. `restore_everything` is for uninstall and works without the app.
+
+## Lanes and file ownership
+
+Edit only your own files. For anything else, make the smallest change that works and report it.
+
+| Lane | Owns |
+|---|---|
+| core-control | `crates/core/src/controller/control/`, `discovery.rs`, `topology.rs`; in the fake: `services/{topology,transport,rendering,device,pages}.rs` |
+| core-library | `crates/core/src/controller/library/`, `didl.rs`; in the fake: `services/{queue,content,alarms}.rs` |
+| pc-audio | `crates/pc-audio/` |
+| mcp | `crates/mcp/` |
+| shell | `src-tauri/`, except the installer files |
+| installer | `src-tauri/src/cleanup.rs`, `src-tauri/installer/` (new), the `bundle` part of `tauri.conf.json` |
+| ui | `ui/`, except `ui/src/contract/bindings.ts` (generated) |
+
+Shared, changed only when needed: `commands.rs`, `types/`, `error.rs`, `events.rs`, `household.rs`, `soap/`, `store.rs`, `controller/mod.rs`, the fake's `lib.rs`, `server.rs` and `state.rs`, `Cargo.toml`, `scripts/`, this file.
+
+Put new tests in a new file for your lane, for example `crates/core/tests/playback.rs`.
+
+What each lane still has to add beyond its unwritten functions:
+
+- **core-control:** network discovery in `discovery.rs`, with the search address injectable (`FakeHousehold::ssdp_address` answers it), and no traffic outside 127.0.0.1 while `loopback_only()` is true. It must combine manual speakers, the last known rooms and the search.
+- **core-library:** `capture_playback` and `restore_playback` in `snapshot.rs`, which PC sound also uses. Remove the `#[expect(dead_code)]` on `SonosController::clips`.
+- **shell:** use the new discovery in `state.rs`. Create the windows, tray, poller, hotkeys and `art` scheme. List the app's commands in `build.rs`, so that each window gets only those it needs: until then every window may call every command.
+- **mcp:** remove the two `#[expect(dead_code)]` in `clients.rs`.
+
+Dependencies the lanes are expected to need are already in the manifests and `Cargo.lock`, to avoid conflicts there.
+
+## Tests
+
+`FakeHousehold::start()` gives a household with the rooms in `wtfsonos_fake::rooms`. Each player has its own port on 127.0.0.1. No address or port is built into the core: they come from discovery and from `ZoneGroupState`.
+
+- `fake.state()` arranges and checks speakers. Do not hold it across an `await`.
+- `fake.commands()` is what the speakers were told, in order.
+- `fake.break_room(room, Fault::…)` and `fake.heal(room)` switch faults: offline, UPnP off, slow, hangs up, garbage, or a chosen UPnP error.
+- `fake.move_room(room)` changes a speaker's address.
+
+The fake does not use the core, so it cannot repeat the core's mistakes. Where hardware behaviour is not confirmed, the fake is a guess: the error for an outdated `UpdateID` (804 here), playlist rename and favorite creation.
+
+**Real speakers are out of reach.** `.cargo/config.toml` sets `WTFSONOS_LOOPBACK_ONLY=1` for everything cargo starts, and the SOAP client then refuses any address outside 127.0.0.1. Never set it to 0 in a test.
+
+In the interface, `createMockBackend()` implements the whole contract in memory. `npm run dev` in `ui/` uses it in a browser. `mock.fail(command, report)` shows an error state.
+
+## Checks
+
+```
+node scripts/check.mjs                    everything
+node scripts/check.mjs rust               one group: rust, ui or repo
+node scripts/check.mjs --complete         also fail while a function is not written
+node scripts/check.mjs --update-bindings  rewrite bindings.ts
+```
+
+| Group | Runs |
+|---|---|
+| rust | `cargo fmt --check`, clippy with warnings denied, all Rust tests, which include the check that `bindings.ts` is current |
+| ui | types, ESLint, Prettier, Vitest, token lint |
+| repo | private-data scan and its tests |
+
+Use the script rather than plain `cargo` in Git Bash: Git's own `link` program hides the one Rust needs, and the script works around it. In PowerShell plain `cargo` works. Set `CARGO_TARGET_DIR` to a folder of your own when several lanes build at once.
+
+The token lint rejects raw colours, sizes and durations outside `ui/src/styles/tokens.css`. The private-data scan rejects addresses, speaker ids, hardware addresses, e-mail addresses and Windows user names, in files and in unpushed commits. It cannot know room names: list those in a file outside git and point `WTFSONOS_PRIVATE_WORDS` at it.
+
+To build the program: `npm run build` in `ui/`, then `cargo build -p wtfsonos --features custom-protocol`.

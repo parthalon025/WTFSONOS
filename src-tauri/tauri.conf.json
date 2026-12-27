@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WTFSONOS",
+  "version": "../ui/package.json",
+  "identifier": "io.github.parthalon025.wtfsonos",
+  "build": {
+    "beforeDevCommand": { "script": "npm run dev", "cwd": "../ui" },
+    "beforeBuildCommand": { "script": "npm run build", "cwd": "../ui" },
+    "devUrl": "http://127.0.0.1:1430",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "style-src": "'self'",
+        "font-src": "'self'",
+        "img-src": "'self' data: http://art.localhost",
+        "connect-src": "ipc: http://ipc.localhost",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["../assets/icon/wtfs-1024.png", "../assets/icon/wtfs.ico"],
+    "publisher": "WTFSONOS contributors",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "copyright": "Unofficial. Not affiliated with Sonos, Inc.",
+    "category": "Music",
+    "shortDescription": "An unofficial Sonos controller for the Windows 11 tray",
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "installerIcon": "../assets/icon/wtfs.ico" }
+    }
+  }
+}

@@ -1,0 +1,159 @@
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize, Serializer};
+use ts_rs::TS;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Every failure a command can return. `Display` says what happened in plain words, and
+/// [`Error::next_step`] says what to do. Neither contains an address or a speaker id.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum Error {
+    #[error("\"{0}\" is not built yet.")]
+    NotImplemented(&'static str),
+    #[error("No Sonos speakers were found.")]
+    NoSpeakers,
+    #[error("That room is no longer in your Sonos system.")]
+    RoomNotFound,
+    #[error("That item no longer exists.")]
+    ItemNotFound,
+    #[error("The speaker did not answer.")]
+    Unreachable,
+    #[error("The speaker did not answer within {} seconds.", .0.as_secs_f32())]
+    TimedOut(Duration),
+    #[error("Your Sonos system is blocking control from this PC because UPnP is switched off.")]
+    UpnpDisabled,
+    #[error("The speaker cannot do that right now.")]
+    TransitionUnavailable,
+    #[error("That position is outside the track.")]
+    InvalidSeek,
+    #[error("This source does not support shuffle or repeat.")]
+    PlayModeUnsupported,
+    #[error("The speaker cannot play this kind of audio.")]
+    UnsupportedFormat,
+    #[error("The list changed while you were editing it.")]
+    ListChanged,
+    #[error("This speaker does not support {0}.")]
+    NotSupported(String),
+    #[error("{service} is not linked to your Sonos system.")]
+    ServiceNotLinked { service: String },
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("AI assistants are not allowed to {0}.")]
+    AssistantNotAllowed(String),
+    /// A UPnP error with no better meaning.
+    #[error("The speaker refused the request ({action}, error {code}).")]
+    Refused { action: String, code: u16 },
+    #[error("The speaker sent an answer WTFSONOS does not understand ({0}).")]
+    BadResponse(String),
+    #[error("WTFSONOS could not read or save its data: {0}.")]
+    Storage(String),
+    /// The data file was written by a newer version.
+    #[error("Your WTFSONOS data was saved by a newer version of the app.")]
+    NewerData,
+    #[error("Windows sound failed: {0}.")]
+    PcAudio(String),
+    #[error("Windows refused the request: {0}.")]
+    System(String),
+}
+
+impl Error {
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::NotImplemented(_) => ErrorKind::NotImplemented,
+            Self::NoSpeakers => ErrorKind::NoSpeakers,
+            Self::RoomNotFound | Self::ItemNotFound => ErrorKind::NotFound,
+            Self::Unreachable | Self::TimedOut(_) => ErrorKind::Unreachable,
+            Self::UpnpDisabled => ErrorKind::UpnpDisabled,
+            Self::TransitionUnavailable
+            | Self::InvalidSeek
+            | Self::PlayModeUnsupported
+            | Self::UnsupportedFormat
+            | Self::NotSupported(_) => ErrorKind::NotSupported,
+            Self::ListChanged => ErrorKind::ListChanged,
+            Self::ServiceNotLinked { .. } => ErrorKind::ServiceNotLinked,
+            Self::InvalidInput(_) => ErrorKind::InvalidInput,
+            Self::AssistantNotAllowed(_) => ErrorKind::AssistantNotAllowed,
+            Self::Refused { .. } | Self::BadResponse(_) => ErrorKind::SpeakerError,
+            Self::Storage(_) | Self::NewerData => ErrorKind::Storage,
+            Self::PcAudio(_) => ErrorKind::PcAudio,
+            Self::System(_) => ErrorKind::System,
+        }
+    }
+
+    pub fn next_step(&self) -> &'static str {
+        match self {
+            Self::NotImplemented(_) => "Update WTFSONOS when a newer version is available.",
+            Self::NoSpeakers => {
+                "Check that this PC is on the same network as your speakers, or add a speaker by address."
+            }
+            Self::RoomNotFound | Self::ItemNotFound | Self::ListChanged => "Refresh and try again.",
+            Self::Unreachable | Self::TimedOut(_) => {
+                "Check that the speaker has power and is on your network, then try again."
+            }
+            Self::UpnpDisabled => {
+                "In the Sonos app, open Settings, Privacy & Security, Connection Security and turn on UPnP."
+            }
+            Self::TransitionUnavailable => "Choose something to play first.",
+            Self::InvalidSeek => "Choose a position inside the track.",
+            Self::PlayModeUnsupported => "Play from the queue to use shuffle and repeat.",
+            Self::UnsupportedFormat => "Try a different link or file.",
+            Self::NotSupported(_) => "Choose another room.",
+            Self::ServiceNotLinked { .. } => "Add the service in the Sonos app, then try again.",
+            Self::InvalidInput(_) => "Correct it and try again.",
+            Self::AssistantNotAllowed(_) => "Change this in WTFSONOS, under Settings, Assistants.",
+            Self::Refused { .. } | Self::BadResponse(_) => {
+                "Try again. If it keeps happening, restart the speaker."
+            }
+            Self::Storage(_) => "Check that your disk is not full, then try again.",
+            Self::NewerData => "Install the latest version of WTFSONOS.",
+            Self::PcAudio(_) => "Choose another output, or reconnect this one.",
+            Self::System(_) => "Try again. If it keeps happening, restart WTFSONOS.",
+        }
+    }
+
+    pub fn report(&self) -> ErrorReport {
+        ErrorReport {
+            kind: self.kind(),
+            message: self.to_string(),
+            next_step: self.next_step().to_owned(),
+        }
+    }
+}
+
+/// Commands reject with an [`ErrorReport`].
+impl Serialize for Error {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.report().serialize(serializer)
+    }
+}
+
+/// An error as the interface and MCP clients see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorReport {
+    pub kind: ErrorKind,
+    /// What happened.
+    pub message: String,
+    /// What to do about it.
+    pub next_step: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorKind {
+    NotImplemented,
+    NoSpeakers,
+    NotFound,
+    Unreachable,
+    UpnpDisabled,
+    NotSupported,
+    ListChanged,
+    ServiceNotLinked,
+    InvalidInput,
+    AssistantNotAllowed,
+    SpeakerError,
+    Storage,
+    PcAudio,
+    System,
+}
