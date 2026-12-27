@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+jsonc-parser.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -22,6 +23,7 @@ wtfsonos-pc-audio.workspace = true
 [dev-dependencies]
 rmcp = { workspace = true, features = ["client"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }
 wtfsonos-fake.workspace = true
 wtfsonos-pc-audio = { workspace = true, features = ["fake"] }
 

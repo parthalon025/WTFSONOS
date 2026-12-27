@@ -56,6 +56,7 @@ The program has three start modes, chosen in `src-tauri/src/lib.rs` before any w
 Rules:
 
 - **Rooms.** A `RoomId` is the id of the room's primary player. Every command takes a room, never an address or a group id. A group command works from any room in the group.
+- **Names.** `Controller::find_room` turns what a person or assistant calls a room or group into its `RoomId`. The MCP tools take those names.
 - **JSON** is camelCase. Command names are snake_case.
 - **Lists** count from 0. UPnP counts from 1: convert next to the request.
 - **Editing a list** needs the `updateId` of the page it was read from. An outdated one gives `ListChanged`.

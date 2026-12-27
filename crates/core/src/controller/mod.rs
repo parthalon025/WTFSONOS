@@ -34,6 +34,9 @@ macro_rules! define_controller {
         pub trait Controller: Send + Sync {
             $($($(#[$doc])* async fn $name(&self, $($arg: $ty),*) -> Result<$ret>;)*)*
 
+            /// The room a room or group name or id stands for, from the groups as they are now.
+            /// See `Topology::named`.
+            async fn find_room(&self, target: &str) -> Result<RoomId>;
             /// Work that follows every poll: hold locked volumes and record what was played.
             /// The poller passes the system it has just read.
             async fn maintain(&self, system: &System) -> Result<()>;
@@ -51,6 +54,9 @@ macro_rules! define_controller {
                 $area::$module::$name(self, $($arg),*).await
             })*)*
 
+            async fn find_room(&self, target: &str) -> Result<RoomId> {
+                self.household.refresh().await?.named(target)
+            }
             async fn maintain(&self, system: &System) -> Result<()> {
                 // Neither may stop the other.
                 let held = control::volume::hold_locked_volumes(self, system).await;
