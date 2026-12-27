@@ -33,9 +33,26 @@ pub(crate) fn art_id(art_uri: Option<&str>, track_uri: &str) -> Option<ArtId> {
     if uri.starts_with('/') || address_in_url(uri).is_some() {
         return Some(ArtId(uri.to_owned()));
     }
-    if track_uri.is_empty() {
-        return None;
-    }
+    (!track_uri.is_empty()).then(|| drawn_by_speaker(track_uri))
+}
+
+/// The art of what plays. Speakers name none for radio and some streams: their own controllers then
+/// ask the speaker to draw it from the address, so we do too. Without a picture the answer is "not
+/// found", and the windows show a placeholder.
+pub(crate) fn playing_art_id(art_uri: Option<&str>, track_uri: &str) -> Option<ArtId> {
+    const DRAWN: [&str; 6] = [
+        "x-file-cifs:",
+        "x-sonos-http:",
+        "x-sonos-spotify:",
+        "x-sonosapi-stream:",
+        "x-sonosapi-radio:",
+        "x-sonosapi-hls",
+    ];
+    let drawn = || DRAWN.iter().any(|scheme| track_uri.starts_with(scheme));
+    art_id(art_uri, track_uri).or_else(|| drawn().then(|| drawn_by_speaker(track_uri)))
+}
+
+fn drawn_by_speaker(track_uri: &str) -> ArtId {
     let mut id = "/getaa?s=1&u=".to_owned();
     for byte in track_uri.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
@@ -44,7 +61,7 @@ pub(crate) fn art_id(art_uri: Option<&str>, track_uri: &str) -> Option<ArtId> {
             id.push_str(&format!("%{byte:02x}"));
         }
     }
-    Some(ArtId(id))
+    ArtId(id)
 }
 
 pub async fn load_art(c: &SonosController, art: ArtId) -> Result<Art> {

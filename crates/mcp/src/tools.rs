@@ -597,7 +597,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a playlist, add to it, reorder or rename it, save a radio station, or have the music library read again.",
+        description = "Create a playlist, add to it, reorder or rename it, save a favorite or a radio station, or have the music library read again.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -635,6 +635,16 @@ impl Server {
                 let title = needed(args.title.clone(), "Give the new title.")?;
                 c.rename_playlist(playlist()?, title).await?;
                 done("Renamed the playlist.")
+            }
+            A::AddFavorite => {
+                match (args.item_id, args.target) {
+                    (Some(item), None) => c.add_favorite(ItemId(item)).await?,
+                    (None, Some(target)) => {
+                        c.add_playing_to_favorites(self.room(&target).await?).await?;
+                    }
+                    _ => return Err(invalid("Give item_id or target, one of them.").into()),
+                }
+                done("Saved to favorites.")
             }
             A::AddStation => {
                 // A saved station plays with play_item, so this must not get around play_url.

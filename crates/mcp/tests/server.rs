@@ -415,6 +415,19 @@ async fn music_is_browsed_played_and_queued() {
 
     s.ok("play_item", json!({"target": GREENHOUSE, "item_id": favorite})).await;
     assert_eq!(s.fake.state().primary(GREENHOUSE).transport.state, "PLAYING");
+
+    let kept = |source: Value| json!({"action": "add_favorite", "item_id": source});
+    s.ok("manage_playlists", kept(json!(playlist))).await;
+    let playing = json!({"action": "add_favorite", "target": WORKSHOP});
+    s.fails("manage_playlists", playing.clone()).await;
+    s.ok("play_item", json!({"target": WORKSHOP, "item_id": album, "mode": "replace"})).await;
+    s.ok("manage_playlists", playing).await;
+    let both = json!({"action": "add_favorite", "item_id": album, "target": WORKSHOP});
+    s.fails("manage_playlists", both).await;
+    let favorites = s.ok("browse_music", json!({"source": "favorites"})).await;
+    let titles: Vec<_> =
+        favorites["items"].as_array().unwrap().iter().map(|i| &i["title"]).collect();
+    assert_eq!(titles, ["Placeholder Radio", "Morning", "Track 1"]);
 }
 
 #[tokio::test]

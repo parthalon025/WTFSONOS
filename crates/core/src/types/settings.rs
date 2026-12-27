@@ -25,6 +25,9 @@ contract! {
         pub assistant: AssistantSettings,
         /// The three steps of the first start were finished or skipped.
         pub welcomed: bool,
+        /// The app was uninstalled with its settings kept, and is here again. The uninstall sets
+        /// it; the "Back together" screen clears it.
+        pub came_back: bool,
     }
 
     #[derive(Copy, Eq, Default)]
@@ -77,6 +80,7 @@ contract! {
         Hotkeys(Vec<Hotkey>),
         Assistant(AssistantSettings),
         Welcomed(bool),
+        CameBack(bool),
     }
 }
 
@@ -104,6 +108,7 @@ impl Default for Settings {
             pc_audio_route: None,
             assistant: AssistantSettings::default(),
             welcomed: false,
+            came_back: false,
         }
     }
 }
@@ -122,6 +127,7 @@ impl Settings {
             SettingChange::MediaKeys(v) => self.media_keys = v,
             SettingChange::Hotkeys(v) => self.hotkeys = v,
             SettingChange::Welcomed(v) => self.welcomed = v,
+            SettingChange::CameBack(v) => self.came_back = v,
             SettingChange::Assistant(v) => {
                 self.assistant = AssistantSettings { volume_cap: v.volume_cap.min(100), ..v };
             }

@@ -866,3 +866,57 @@ async fn a_preset_takes_a_room_out_of_another_group_without_stopping_it() {
     assert_eq!(s.fake.state().grouped_with(WORKSHOP), [WORKSHOP]);
     assert_eq!(s.fake.state().grouped_with(GREENHOUSE), [GREENHOUSE, BOATHOUSE]);
 }
+
+/// The XML that real speakers accepted, for a favorite that points at a saved playlist.
+#[tokio::test]
+async fn a_favorite_is_sent_as_real_speakers_accept_it() {
+    let s = setup().await;
+    s.c.add_favorite("SQ:1".into()).await.unwrap();
+
+    const NAMESPACES: &str = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+        xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" \
+        xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" \
+        xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"";
+    let metadata = format!(
+        "<DIDL-Lite {NAMESPACES}><item id=\"SQ:1\" parentID=\"SQ:\" restricted=\"true\">\
+         <dc:title>Morning</dc:title><upnp:class>object.container.playlistContainer</upnp:class>\
+         <desc id=\"cdudn\" nameSpace=\"urn:schemas-rinconnetworks-com:metadata-1-0/\">\
+         RINCON_AssociatedZPUDN</desc></item></DIDL-Lite>"
+    );
+    let escaped = metadata.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let expected = format!(
+        "<DIDL-Lite {NAMESPACES}><item id=\"\" parentID=\"FV:2\" restricted=\"false\">\
+         <dc:title>Morning</dc:title><upnp:class>object.itemobject.item.sonos-favorite</upnp:class>\
+         <r:ordinal>0</r:ordinal><res protocolInfo=\"file:*:audio/mpegurl:*\">\
+         file:///jffs/settings/savedqueues.rsq#1</res><r:type>instantPlay</r:type>\
+         <r:description>Sonos playlist</r:description><r:resMD>{}</r:resMD></item></DIDL-Lite>",
+        escaped.replace('"', "&quot;")
+    );
+    let sent = s.fake.commands();
+    assert_eq!(sent[0].action, "CreateObject");
+    assert_eq!(sent[0].arg("ContainerID"), Some("FV:2"));
+    assert_eq!(sent[0].arg("Elements"), Some(expected.as_str()));
+
+    let favorite = s.c.list_favorites().await.unwrap().remove(1);
+    assert_eq!((favorite.kind, favorite.playable), (ItemKind::Playlist, true));
+    assert_eq!(favorite.subtitle.as_deref(), Some("Sonos playlist"));
+    s.c.play_item(s.room(BOATHOUSE), favorite.id, PlayMode::Replace).await.unwrap();
+    assert_eq!(s.queue(BOATHOUSE), ["Track 1", "Track 2"]);
+}
+
+/// The address of the sound this PC sends must never become something to come back to.
+#[tokio::test]
+async fn our_own_stream_is_saved_nowhere() {
+    let s = setup().await;
+    let ours = "http://127.0.0.1:9/wtfsonos/pc-sound/0.wav";
+    s.fake.state().primary_mut(WORKSHOP).transport.uri = ours.to_owned();
+    s.fake.state().primary_mut(WORKSHOP).transport.state = "PLAYING";
+
+    let favorite = s.c.add_playing_to_favorites(s.room(WORKSHOP)).await;
+    assert!(matches!(favorite, Err(Error::InvalidInput(_))));
+    let preset = s.c.capture_preset(s.room(WORKSHOP), "Kitchen".into()).await.unwrap();
+    assert_eq!(preset.item, None);
+    s.c.maintain(&s.c.get_system().await.unwrap()).await.unwrap();
+    assert!(s.c.list_recently_played().await.unwrap().is_empty());
+    assert!(s.fake.commands().is_empty());
+}

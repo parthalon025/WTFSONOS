@@ -1,7 +1,7 @@
 //! Transport, play modes and the sleep timer. All of it belongs to the group, so it goes to the
 //! group's coordinator.
 
-use super::{art::art_id, optional};
+use super::{art::playing_art_id, optional};
 use crate::{
     controller::SonosController,
     didl::{self, DidlObject},
@@ -201,7 +201,7 @@ fn track(source: &Source, metadata: &str, uri: &str) -> Option<Track> {
         title,
         artist: object.creator,
         album: object.album,
-        art: art_id(object.art_uri.as_deref(), uri),
+        art: playing_art_id(object.art_uri.as_deref(), uri),
         station,
     })
 }

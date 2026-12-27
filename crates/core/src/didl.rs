@@ -120,12 +120,11 @@ pub fn write(object: &DidlObject) -> String {
             escape(account)
         )
     });
-    // Speakers only list a favorite that says how it is to be opened.
-    let favorite = if object.class == FAVORITE_CLASS {
-        "<r:type>instantPlay</r:type><r:ordinal>0</r:ordinal>"
-    } else {
-        ""
-    };
+    // Speakers only list a favorite that says how it is to be opened. The order of the elements,
+    // and `restricted="false"` for a new one, are as confirmed on real speakers.
+    let favorite = object.class == FAVORITE_CLASS;
+    let only_favorite = |element: &str| if favorite { element.to_owned() } else { String::new() };
+    let restricted = !(favorite && object.id.is_empty());
     [
         concat!(
             r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" "#,
@@ -135,7 +134,7 @@ pub fn write(object: &DidlObject) -> String {
         )
         .to_owned(),
         format!(
-            "<{tag} id=\"{}\" parentID=\"{}\" restricted=\"true\">",
+            "<{tag} id=\"{}\" parentID=\"{}\" restricted=\"{restricted}\">",
             escape(&object.id),
             escape(&object.parent_id)
         ),
@@ -143,11 +142,12 @@ pub fn write(object: &DidlObject) -> String {
         element("dc:creator", &object.creator),
         element("upnp:album", &object.album),
         format!("<upnp:class>{}</upnp:class>", escape(&object.class)),
+        only_favorite("<r:ordinal>0</r:ordinal>"),
         element("upnp:albumArtURI", &object.art_uri),
         resource,
+        only_favorite("<r:type>instantPlay</r:type>"),
         element("r:description", &object.description),
         element("r:resMD", &object.resource_metadata),
-        favorite.to_owned(),
         account,
         format!("</{tag}></DIDL-Lite>"),
     ]
