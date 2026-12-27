@@ -155,6 +155,18 @@ What each lane still has to add beyond its unwritten functions:
 
 Dependencies the lanes are expected to need are already in the manifests and `Cargo.lock`, to avoid conflicts there.
 
+## Installer
+
+`src-tauri/installer/` holds what is added to Tauri's NSIS installer.
+
+| File | Does |
+|---|---|
+| `hooks.nsh` | Before an uninstall: ends the app, runs `--uninstall-cleanup`, offers to delete firewall rules. An update skips all of it |
+| `licenses.mjs` | Writes `THIRD-PARTY-LICENSES.txt`. Run it after adding a dependency: CI fails when it is out of date |
+| `acceptance.mjs`, `snapshot.ps1` | Compares Windows before an install and after the uninstall. Run by hand |
+
+`cleanup.rs` undoes what the app changes outside its own folders. **A new change to Windows needs its undo there, and in `acceptance.mjs` if that does not record it yet.**
+
 ## Tests
 
 `FakeHousehold::start()` gives a household with the rooms in `wtfsonos_fake::rooms`. Each player has its own port on 127.0.0.1. No address or port is built into the core: they come from discovery and from `ZoneGroupState`.
@@ -183,7 +195,7 @@ node scripts/check.mjs --update-bindings  rewrite bindings.ts
 |---|---|
 | rust | `cargo fmt --check`, clippy with warnings denied, all Rust tests, which include the check that `bindings.ts` is current |
 | ui | types, ESLint, Prettier, Vitest, token lint |
-| repo | private-data scan and its tests |
+| repo | private-data scan, its tests and the tests of the acceptance comparison |
 
 Use the script rather than plain `cargo` in Git Bash: Git's own `link` program hides the one Rust needs, and the script works around it. In PowerShell plain `cargo` works. Set `CARGO_TARGET_DIR` to a folder of your own when several lanes build at once.
 
