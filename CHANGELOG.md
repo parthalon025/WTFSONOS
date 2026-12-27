@@ -21,6 +21,7 @@ The first version, 0.1.0.
 
 ### Not in this version yet
 
-- Sending recorded clips to the speakers' own announcement service, until it is tested on real speakers. Favorites are tested with a saved playlist, not yet with a streaming track or a radio station.
+- Sending recorded clips to the speakers' own announcement service, until it is tested on real speakers.
+- Adding a track, an album or a radio station to the favorites, for the same reason. A Sonos playlist can be added.
 
 [Unreleased]: https://github.com/parthalon025/WTFSONOS/commits/main

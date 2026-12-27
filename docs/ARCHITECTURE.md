@@ -105,7 +105,7 @@ Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in
 - refuses bonding, relative volume, fixed output and the speaker's volume limit
 - refuses renaming, status light, touch lock, line-in and autoplay settings unless `allowRoomSetup` is on
 
-`put_back` skips the cap, for a level that was read from the speaker itself: an alarm that is only switched on or off, and a room after an announcement. Never give it a level that a tool named.
+`put_back` skips the cap, for a level that was read from the speaker itself: an alarm of which only the switch or the length changes, and a room after an announcement. Never give it a level that a tool named.
 
 Three things it cannot see, which the lanes must handle and test:
 
@@ -124,7 +124,7 @@ Three things it cannot see, which the lanes must handle and test:
 | `LastSystem` | The last known rooms and where they answered. `get_system` writes it, `get_cached_system` and discovery read it. |
 | `PcAudioRestore` | What to put back: output names, the default output, and one entry for each room that PC sound took. **Write it before changing Windows.** |
 
-`updates.json` holds the version that did not work here. Only `updates/trial.rs` uses it, and it starts again by itself when it is damaged.
+`updates.json` holds the version that did not work here, and how often an installer failed. Only `updates/trial.rs` uses it, and it starts again by itself when it is damaged.
 
 ### Events
 
@@ -166,7 +166,10 @@ The tray app calls `pc_audio::start`. The MCP server is another process, so it c
 1. The app copies its program and data files to `%LOCALAPPDATA%\<app id>\updates`, starts a copy of itself from there, the guard, and ends.
 2. The guard waits until no process runs the installed program, and runs the installer with `/S /UPDATE`.
 3. It starts the new version and waits up to 90 seconds for the file `started` with the new version number. The app writes it when its interface has sent a first command, so the program, its window and its page work. **Every version must go on writing this file in the same way**: the version before it waits for it.
-4. Without the file, the guard ends the new version, puts the saved program back, corrects the version that Windows lists, puts back data files that the old version cannot read, notes the failed version and starts the old one.
+4. Without the file, the guard ends the new version, puts the saved program back, corrects the version that Windows lists, puts back data files that the old version cannot read, notes the failed version and starts the old one. If the program cannot be put back, the rest stays as the new version left it.
+5. When the installer itself fails, the guard puts back whatever changed and notes the try. The cause may pass, such as a full disk, so the app tries again a day later, three times in all.
+
+The number that the app writes in step 3 comes from `Cargo.toml`, and the one that the guard waits for from `ui/package.json`. A test and the release workflow compare them.
 
 If the PC loses power between steps 2 and 4, nobody goes back. Running an installer again repairs that.
 
@@ -181,11 +184,10 @@ If the PC loses power between steps 2 and 4, nobody goes back. Running an instal
 
 ### Waiting for a test on real speakers
 
-This call is written but offered nowhere, because no real speaker has confirmed it yet:
+These calls are written but offered nowhere, because no real speaker has confirmed them yet:
 
 - **A clip of our own through the clip service** (`clipType` `CUSTOM`). Spoken text is therefore played the other way, with the music put back afterwards. The built-in chime does use the service.
-
-Creating a favorite is offered. It is confirmed for one that points at a saved playlist, not yet for a streaming track or a radio station.
+- **A favorite of anything but a saved playlist** (`add_favorite` with a track, an album or a station, and `add_playing_to_favorites`). The interface and the MCP tool offer "Add to favorites" for Sonos playlists only, for which it is confirmed.
 
 ## Lanes and file ownership
 
