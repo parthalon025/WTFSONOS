@@ -201,6 +201,7 @@ export async function runCases(setup, pc, { oldSetup, only } = {}) {
       if (online) throw new Skipped('this PC is on the internet');
       if (pc.hasWebView()) {
         await install();
+        await uninstall(EVERYTHING);
         return [];
       }
       await expectNoWebView();

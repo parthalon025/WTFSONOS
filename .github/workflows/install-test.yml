@@ -81,6 +81,8 @@ jobs:
           merge-multiple: true
       - shell: pwsh
         run: |
+          # Firefox comes with the runner, and its own updates would look like something of ours.
+          Get-ScheduledTask -TaskPath '\Mozilla\' -ErrorAction Ignore | Disable-ScheduledTask | Out-Null
           # Without names nothing new can be reached. The runner bridges the few minutes.
           if ('${{ matrix.internet }}' -eq 'offline') {
             $adapters = Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses

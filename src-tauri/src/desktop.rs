@@ -3,8 +3,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use auto_launch::{AutoLaunch, WindowsEnableMode};
 use tauri::{AppHandle, Manager, Runtime, async_runtime};
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use windows::{
     UI::ViewManagement::UISettings,
@@ -17,7 +17,7 @@ use wtfsonos_core::{
 };
 
 use crate::{
-    AppState, actions,
+    AppState, MINIMIZED, actions,
     media::{self, MediaPanel},
     playing::NowPlaying,
     tray::{self, Look},
@@ -106,13 +106,22 @@ impl<R: Runtime> WindowsDesktop<R> {
     }
 }
 
+/// Always this user's list. With administrator rights, Tauri's plugin for this would start the app for
+/// everyone who uses the PC, and the uninstall could not take that back.
+fn startup_entry() -> Result<AutoLaunch> {
+    let program = std::env::current_exe().map_err(failed)?;
+    let program = program.to_string_lossy();
+    // The installer's template removes the startup entry by this name.
+    Ok(AutoLaunch::new("WTFSONOS", &program, WindowsEnableMode::CurrentUser, &[MINIMIZED]))
+}
+
 impl<R: Runtime> Desktop for WindowsDesktop<R> {
     fn starts_at_sign_in(&self) -> Result<bool> {
-        self.app.autolaunch().is_enabled().map_err(failed)
+        startup_entry()?.is_enabled().map_err(failed)
     }
 
     fn set_start_at_sign_in(&self, on: bool) -> Result<()> {
-        let startup = self.app.autolaunch();
+        let startup = startup_entry()?;
         if on { startup.enable() } else { startup.disable() }.map_err(failed)
     }
 

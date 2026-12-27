@@ -19,7 +19,7 @@ use wtfsonos_mcp::clients::{Clients, UserFolders};
 
 use crate::{block_on, log, state, updates::trial};
 
-/// `productName` in `tauri.conf.json`: the autostart plugin names the startup entry after it.
+/// `productName` in `tauri.conf.json`: `desktop.rs` names the startup entry after it.
 const PRODUCT: &str = "WTFSONOS";
 const SOUND: &str = "PC sound";
 const ASSISTANTS: &str = "AI assistants";

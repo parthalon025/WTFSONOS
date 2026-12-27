@@ -18,10 +18,6 @@ use crate::{
 pub fn run(minimized: bool) -> Result<()> {
     let store = Store::new(Store::default_folder()?);
     log::to_file(store.folder());
-    let autostart = tauri_plugin_autostart::Builder::new()
-        // The installer's template removes the startup entry by this name.
-        .app_name("WTFSONOS")
-        .arg(MINIMIZED);
     build(tauri::Builder::default())
         // Must stay first: a second start only wakes the first one.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -29,7 +25,6 @@ pub fn run(minimized: bool) -> Result<()> {
                 open_flyout(app);
             }
         }))
-        .plugin(autostart.build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
             // Here and not earlier: a second start ends before this, and must not touch PC sound.
