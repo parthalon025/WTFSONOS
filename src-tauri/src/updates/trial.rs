@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     thread::sleep,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,8 @@ const BESIDE: [&str; 3] = ["uninstall.exe", "LICENSE.txt", "THIRD-PARTY-LICENSES
 const APP_ENDS: Duration = Duration::from_secs(60);
 const INSTALLER_ENDS: Duration = Duration::from_secs(5 * 60);
 const FILES_ARE_FREE: Duration = Duration::from_secs(15);
+/// An installer can fail for a reason that passes, such as a full disk. Not more often than this.
+const TRIES: u32 = 3;
 /// An uninstall during the trial ends the new version first and the guard right after. The guard
 /// must not bring the old version back in between.
 const UNINSTALL_ENDS_US: Duration = Duration::from_secs(2);
@@ -78,11 +80,35 @@ pub struct Plan {
     pub seconds_to_start: u64,
 }
 
-/// A version that did not work here.
+/// What did not work here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct UpdateHistory {
+    /// It did not start, or its installer failed too often.
     failed_version: Option<String>,
+    /// The version whose installer failed last.
+    failed_installer: Option<FailedInstaller>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct FailedInstaller {
+    version: String,
+    times: u32,
+    /// In seconds since 1970.
+    last: u64,
+}
+
+impl UpdateHistory {
+    fn note_failed_installer(&mut self, version: &str) {
+        let before = self.failed_installer.take().filter(|failed| failed.version == version);
+        let times = before.map_or(0, |failed| failed.times) + 1;
+        if times >= TRIES {
+            self.failed_version = Some(version.to_owned());
+        }
+        let failed = FailedInstaller { version: version.to_owned(), times, last: seconds_now() };
+        self.failed_installer = Some(failed);
+    }
 }
 
 impl Document for UpdateHistory {
@@ -90,9 +116,32 @@ impl Document for UpdateHistory {
     const VERSION: u32 = 1;
 }
 
-/// The version that is not to be tried again.
-pub fn failed_version(store: &Store) -> Option<String> {
-    store.read::<UpdateHistory>().unwrap_or_default().failed_version
+/// Why a version is not to be installed now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Objection {
+    /// It did not start on this PC.
+    DidNotStart,
+    /// Its installer failed too often.
+    NeverInstalled,
+    /// Its installer failed a short while ago.
+    TryLater,
+}
+
+/// `pause` is the time between two tries of an installer that failed.
+pub fn objection(store: &Store, version: &str, pause: Duration) -> Option<Objection> {
+    let history = store.read::<UpdateHistory>().unwrap_or_default();
+    let installer = history.failed_installer.filter(|failed| failed.version == version);
+    if history.failed_version.as_deref() == Some(version) {
+        let often = installer.is_some_and(|failed| failed.times >= TRIES);
+        return Some(if often { Objection::NeverInstalled } else { Objection::DidNotStart });
+    }
+    // The clock of the PC may have been set back since.
+    let recent = |failed: FailedInstaller| seconds_now().abs_diff(failed.last) < pause.as_secs();
+    installer.is_some_and(recent).then_some(Objection::TryLater)
+}
+
+fn seconds_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 /// The updates folder. It is not in the roaming data folder, because it holds programs.
@@ -182,15 +231,28 @@ impl Plan {
         if !within(APP_ENDS, || !self.runs()) {
             // An assistant came back meanwhile. The app tries again when it is idle.
             tracing::warn!("version {} was put off: the app is in use", self.version);
-        } else if !self.install(folder) || !self.starts(folder) {
+        } else if !self.install(folder) {
+            tracing::warn!("version {} was not installed, {VERSION} stays", self.version);
+            sleep(UNINSTALL_ENDS_US);
+            // The new version was not even tried, so nothing is known against it.
+            if self.go_back(folder) {
+                self.note(|history| history.note_failed_installer(&self.version));
+            }
+        } else if !self.starts(folder) {
             tracing::warn!("version {} did not work, going back to {VERSION}", self.version);
             sleep(UNINSTALL_ENDS_US);
-            self.go_back(folder);
+            self.end_program();
+            if self.go_back(folder) {
+                self.note(|history| {
+                    history.failed_version = Some(self.version.clone());
+                    history.failed_installer = None;
+                });
+            }
         } else {
             return;
         }
         if let Err(error) = start(&self.program, MINIMIZED) {
-            tracing::error!("version {VERSION} cannot be started: {error}");
+            tracing::error!("the installed version cannot be started: {error}");
         }
     }
 
@@ -243,14 +305,25 @@ impl Plan {
         confirmed()
     }
 
-    fn go_back(&self, folder: &Path) {
-        if let Err(error) = end_all(&self.program) {
-            tracing::warn!("version {} does not end: {error}", self.version);
-        }
+    /// Puts back everything of the old version. When its program cannot be put back, the new one is
+    /// what is installed: then nothing changes, so that Windows and the data still fit it.
+    fn go_back(&self, folder: &Path) -> bool {
         for (installed, name) in self.installed_files() {
             let saved = folder.join(PROGRAM_SAVED).join(name);
-            if saved.exists() && !within(FILES_ARE_FREE, || replace(&saved, &installed).is_ok()) {
+            if !saved.exists() {
+                continue;
+            }
+            let program = installed == self.program;
+            let back = if program {
+                self.put_program_back(&saved)
+            } else {
+                within(FILES_ARE_FREE, || replace(&saved, &installed).is_ok())
+            };
+            if !back {
                 tracing::error!("{name} of version {VERSION} could not be put back");
+                if program {
+                    return false;
+                }
             }
         }
         if let Err(error) = self.register_this_version() {
@@ -264,11 +337,44 @@ impl Plan {
         put_back_unreadable::<LastSystem>(&store, &saved);
         put_back_unreadable::<PcAudioRestore>(&store, &saved);
         put_back_unreadable::<UpdateHistory>(&store, &saved);
+        true
+    }
+
+    /// AI clients start their server again at once, from whatever is installed. So the new program is
+    /// moved out of the way first, and those that run it are ended after that.
+    fn put_program_back(&self, saved: &Path) -> bool {
+        // An installer that failed may not have touched it, and an assistant may use it again.
+        if same(saved, &self.program) {
+            return true;
+        }
+        let aside = self.program.with_extension("replaced");
+        let swapped = within(FILES_ARE_FREE, || {
+            self.end_program();
+            replace(saved, &self.program).or_else(|_| swap(saved, &self.program, &aside)).is_ok()
+        });
+        let gone = || {
+            self.end_program();
+            fs::remove_file(&aside).is_ok()
+        };
+        if aside.exists() && !within(FILES_ARE_FREE, gone) {
+            tracing::warn!("{} is left over", aside.display());
+        }
+        swapped
+    }
+
+    fn end_program(&self) {
+        if let Err(error) = end_all(&self.program) {
+            tracing::warn!("version {} does not end: {error}", self.version);
+        }
+    }
+
+    /// Without the note, the same version would be tried again and again.
+    fn note(&self, change: impl Fn(&mut UpdateHistory)) {
+        let store = Store::new(&self.data);
         let note = |history: &mut UpdateHistory| {
-            history.failed_version = Some(self.version.clone());
+            change(history);
             Ok(())
         };
-        // Without the note, the same version would be tried again and again.
         let noted = store
             .update(note)
             .or_else(|_| store.reset::<UpdateHistory>().and_then(|_| store.update(note)));
@@ -308,6 +414,19 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let beside = to.with_extension("restoring");
     fs::copy(from, &beside)?;
     fs::rename(&beside, to)
+}
+
+/// Windows does not replace a program that runs, but it lets it take another name, `aside`.
+fn swap(from: &Path, to: &Path, aside: &Path) -> io::Result<()> {
+    absent(fs::remove_file(aside))?;
+    fs::rename(to, aside)?;
+    replace(from, to).inspect_err(|_| {
+        let _ = fs::rename(aside, to);
+    })
+}
+
+fn same(one: &Path, other: &Path) -> bool {
+    matches!((fs::read(one), fs::read(other)), (Ok(one), Ok(other)) if one == other)
 }
 
 fn start(program: &Path, argument: &str) -> io::Result<std::process::Child> {

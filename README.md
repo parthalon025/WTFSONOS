@@ -137,7 +137,9 @@ The acceptance tests record files, registry, startup entries, sound outputs, fir
 
 ### Release
 
-A tag `vX.Y.Z` that matches the version in `ui/package.json` makes a draft release with the installer, its signature for the updater, `latest.json` and the SHA-256 sum. Test the installer, then publish the draft: from then on, installed copies update themselves to it. A tag with a hyphen, such as `v1.0.0-beta.1`, makes a pre-release, which they never take.
+The version stands in two files, `ui/package.json` and `Cargo.toml` under `[workspace.package]`. Change both: the checks and the release fail while they differ, because every installed copy would take such an update back.
+
+A tag `vX.Y.Z` that matches the version makes a draft release with the installer, its signature for the updater, `latest.json` and the SHA-256 sum. Test the installer, then publish the draft: from then on, installed copies update themselves to it. A tag with a hyphen, such as `v1.0.0-beta.1`, makes a pre-release, which they never take.
 
 The workflow stops at once while one of these is missing:
 

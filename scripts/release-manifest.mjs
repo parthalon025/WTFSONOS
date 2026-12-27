@@ -3,6 +3,7 @@
 // every installed copy on its old version.
 //
 //   node scripts/release-manifest.mjs --check-key       fail while tauri.conf.json has no public key
+//   node scripts/release-manifest.mjs --check-tag <tag> fail unless the tag names the version of the app
 //   node scripts/release-manifest.mjs <setup.exe>       check <setup.exe>.sig, write latest.json beside it
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -44,6 +45,21 @@ export function checkSignature(file, signature, publicKey, version) {
   }
 }
 
+/**
+ * The version of the app. The installer and `latest.json` take it from `ui/package.json`, and the
+ * program confirms with the one in `Cargo.toml` that an update has started. If they differed, every
+ * installed copy would take the update back.
+ */
+export function releaseVersion(packageJson, cargoToml, tag) {
+  const { version } = JSON.parse(packageJson);
+  const cargo = /^\[workspace\.package\]\s[^[]*?^version = "(.+)"$/m.exec(cargoToml)?.[1];
+  if (cargo !== version) {
+    throw new Error(`The version in ui/package.json is ${version}, and in Cargo.toml it is ${cargo}. Make them the same.`);
+  }
+  if (tag !== undefined && tag !== `v${version}`) throw new Error(`The tag is ${tag}, but the version is ${version}.`);
+  return version;
+}
+
 export function manifest({ repository, version, fileName, signature, date = new Date() }) {
   const url = `${repository}/releases/download/v${version}/${fileName}`;
   return {
@@ -53,7 +69,8 @@ export function manifest({ repository, version, fileName, signature, date = new 
   };
 }
 
-function main([argument]) {
+function main([argument, tag]) {
+  if (argument === '--check-tag') return void releaseVersion(read('ui/package.json'), read('Cargo.toml'), tag ?? '');
   const publicKey = JSON.parse(read('src-tauri/tauri.conf.json')).plugins.updater.pubkey;
   if (!publicKey) {
     throw new Error(
@@ -64,7 +81,7 @@ function main([argument]) {
   if (argument === '--check-key') return void parseKey(publicKey);
   if (!argument) throw new Error('Name the installer.');
 
-  const { version } = JSON.parse(read('ui/package.json'));
+  const version = releaseVersion(read('ui/package.json'), read('Cargo.toml'));
   const repository = /^repository = "(.+)"$/m.exec(read('Cargo.toml'))[1];
   const signature = readFileSync(`${argument}.sig`, 'utf8').trim();
   checkSignature(readFileSync(argument), signature, publicKey, version);

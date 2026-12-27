@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ use tokio::{
 };
 use wtfsonos_app::updates::{
     self, Host, Pace, Source,
-    trial::{self, Plan},
+    trial::{self, Objection, Plan},
 };
 use wtfsonos_core::{
     Error, Result,
@@ -448,6 +448,38 @@ async fn a_version_that_failed_here_is_left_alone_until_the_next_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_installer_that_failed_is_tried_again_later_and_not_for_ever() {
+    let failed = |times: u32, seconds_ago: u64| {
+        move |app: &TestApp| {
+            fs::create_dir_all(app.store.folder()).unwrap();
+            let last =
+                SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - seconds_ago;
+            let note = json!({
+                "version": 1,
+                "failedVersion": (times >= 3).then_some("2.0.0"),
+                "failedInstaller": { "version": "2.0.0", "times": times, "last": last },
+            });
+            fs::write(app.store.folder().join("updates.json"), note.to_string()).unwrap();
+        }
+    };
+    let test = updating(vec![release("2.0.0")], FakeHost::default(), failed(1, 0)).await;
+    let status = test.until("waiting");
+    assert!(status["problem"].as_str().unwrap().contains("tries again"), "{status}");
+    a_while().await;
+    assert_eq!(test.host.installed(), []);
+
+    let long_ago = FAST.check.as_secs() + 1;
+    let test = updating(vec![release("2.0.0")], FakeHost::default(), failed(2, long_ago)).await;
+    assert_eq!(test.until("installing")["problem"], Value::Null);
+
+    let test = updating(vec![release("2.0.0")], FakeHost::default(), failed(3, long_ago)).await;
+    let status = test.until("available");
+    assert!(status["problem"].as_str().unwrap().contains("could not be installed"), "{status}");
+    a_while().await;
+    assert_eq!(test.host.installed(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_window_can_use_the_updater_itself() {
     let app = start().await;
     for window in [&app.main, &app.mini] {
@@ -558,17 +590,31 @@ impl Installed {
         started.elapsed()
     }
 
+    fn objection(&self) -> Option<Objection> {
+        trial::objection(&self.store(), NEW, Duration::from_secs(3600))
+    }
+
+    /// The new version was started and did not work, so the old one is back.
+    fn is_refused(&self) {
+        self.is_back();
+        assert_eq!(self.objection(), Some(Objection::DidNotStart));
+    }
+
     /// The old version was started again, with everything it had.
     fn is_back(&self) {
+        self.is_back_for_the(1);
+    }
+
+    fn is_back_for_the(&self, times: usize) {
         let old = self.program(OLD, &[], 0);
         assert!(fs::read(&self.plan.program).unwrap() == old, "the old program is back");
         assert_eq!(fs::read(self.beside("uninstall.exe")).unwrap(), b"old uninstaller");
         assert_eq!(self.registered(), OLD);
         assert_eq!(self.store().read::<Settings>().unwrap().theme, Theme::Dark);
-        assert_eq!(trial::failed_version(&self.store()).as_deref(), Some(NEW));
         // It is started last, and writes that down itself.
         let started = Instant::now();
-        while !self.starts().ends_with(&format!("{OLD} --minimized\n")) {
+        let start = format!("{OLD} --minimized\n");
+        while self.starts().matches(&start).count() != times {
             assert!(started.elapsed() < Duration::from_secs(10), "{}", self.starts());
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -588,7 +634,7 @@ fn a_new_version_that_starts_stays() {
     assert_eq!(installed.starts(), format!("{NEW} --minimized\n"));
     assert_eq!(installed.registered(), NEW);
     assert_eq!(installed.store().read::<Settings>().unwrap().theme, Theme::Dark);
-    assert_eq!(trial::failed_version(&installed.store()), None);
+    assert_eq!(installed.objection(), None);
     // The new version tidies up a little later.
     trial::clean_up(&installed.updates());
     assert!(!installed.updates().exists());
@@ -606,7 +652,7 @@ fn a_new_version_that_ends_at_once_is_taken_back() {
         took < Duration::from_secs(30),
         "it does not wait for a program that is gone: {took:?}"
     );
-    installed.is_back();
+    installed.is_refused();
     assert_eq!(installed.starts(), format!("{NEW} --minimized\n{OLD} --minimized\n"));
 }
 
@@ -615,33 +661,96 @@ fn a_new_version_that_hangs_is_ended_and_taken_back() {
     let installed = Installed::new("hangs");
     let new = installed.program(NEW, &[], 60_000);
     installed.update(&installed.installer(&new));
-    installed.is_back();
+    installed.is_refused();
     assert_eq!(trial::running(&installed.plan.program).unwrap(), Vec::<u32>::new());
+}
+
+#[test]
+fn an_assistant_that_starts_its_server_again_does_not_keep_the_new_version() {
+    let installed = Installed::new("respawns");
+    let (program, old) = (&installed.plan.program, installed.program(OLD, &[], 0));
+    let new = installed.program(NEW, &[], 60_000);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            while installed.starts().is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // As AI clients do: as soon as the server ends, they start it again.
+            while fs::read(program).unwrap_or_default() != old {
+                if let Ok(mut server) = Command::new(program).arg("mcp").spawn() {
+                    server.wait().unwrap();
+                }
+            }
+        });
+        installed.update(&installed.installer(&new));
+    });
+    installed.is_refused();
+    assert_eq!(trial::running(program).unwrap(), Vec::<u32>::new());
+    let mut left: Vec<_> = fs::read_dir(program.parent().unwrap())
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["uninstall.exe", "wtfsonos.exe"]);
+}
+
+/// Windows and the data must then still fit the program that is there.
+#[test]
+fn without_the_old_program_nothing_else_goes_back() {
+    let installed = Installed::new("stuck");
+    let new = installed.program(NEW, &[], 0);
+    // A folder where the old program has to be written first.
+    let blocked = installed.beside("wtfsonos.restoring");
+    fs::create_dir_all(blocked.join("x")).unwrap();
+    installed.update(&installed.installer(&new));
+    assert!(fs::read(&installed.plan.program).unwrap() == new);
+    assert_eq!(installed.registered(), NEW);
+    assert_eq!(installed.objection(), None);
 }
 
 #[test]
 fn a_new_version_that_is_not_a_program_is_taken_back() {
     let installed = Installed::new("garbage");
     installed.update(&installed.installer(b"not a program"));
-    installed.is_back();
+    installed.is_refused();
 }
 
 #[test]
 fn an_installer_that_fails_or_does_nothing_leaves_the_old_version() {
     let installed = Installed::new("installer-fails");
-    installed.update(&stand_in(&json!({ "act": "fail" })));
-    installed.is_back();
-    assert_eq!(installed.starts(), format!("{OLD} --minimized\n"));
+    let after = [Objection::TryLater, Objection::TryLater, Objection::NeverInstalled];
+    for (objection, times) in after.into_iter().zip(1..) {
+        // The version itself never ran, so it gets another chance, but not for ever.
+        assert_ne!(installed.objection(), Some(Objection::NeverInstalled));
+        installed.update(&stand_in(&json!({ "act": "fail" })));
+        installed.is_back_for_the(times);
+        assert_eq!(installed.objection(), Some(objection));
+    }
+    assert_eq!(installed.starts(), format!("{OLD} --minimized\n").repeat(3));
+    let next = trial::objection(&installed.store(), "2.0.1", Duration::from_secs(3600));
+    assert_eq!(next, None, "another version starts afresh");
 
     let installed = Installed::new("installer-is-none");
     installed.update(b"not a program");
     installed.is_back();
+    assert_eq!(installed.objection(), Some(Objection::TryLater));
 
     // It ends well, but the old version is what starts.
     let installed = Installed::new("installer-does-nothing");
     let same = installed.program(OLD, &[(installed.updates().join("started"), OLD)], 0);
     installed.update(&installed.installer(&same));
-    installed.is_back();
+    // Once in place of the new one, and once as itself.
+    installed.is_back_for_the(2);
+    assert_eq!(installed.objection(), Some(Objection::DidNotStart));
+}
+
+/// The installer and `latest.json` take the version from `ui/package.json`, and the app confirms its
+/// start with the one from `Cargo.toml`. If they differed, every copy would go back after an update.
+#[test]
+fn the_program_and_its_installer_have_one_version() {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/package.json");
+    let package: Value = serde_json::from_slice(&fs::read(package).unwrap()).unwrap();
+    assert_eq!(package["version"], OLD, "ui/package.json and Cargo.toml");
 }
 
 #[test]

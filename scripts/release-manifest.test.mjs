@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { checkSignature, manifest, parseKey } from './release-manifest.mjs';
+import { checkSignature, manifest, parseKey, releaseVersion } from './release-manifest.mjs';
 
 // Public test data of tauri-plugin-updater: a key, and its signature of `test` for version 2.0.0.
 const KEY =
@@ -44,8 +44,20 @@ test('the manifest names the installer of its own release, where the app looks f
   assert.equal(made.version, '1.2.3');
 });
 
+const file = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+
+test('a release has one version: in the interface, in the program and in its tag', () => {
+  const cargo = (version) => `[workspace]\nresolver = "3"\n\n[workspace.package]\nversion = "${version}"\nedition = "2024"\n`;
+  const ui = '{ "version": "1.2.3" }';
+  assert.equal(releaseVersion(ui, cargo('1.2.3')), '1.2.3');
+  assert.equal(releaseVersion(ui, cargo('1.2.3'), 'v1.2.3'), '1.2.3');
+  assert.throws(() => releaseVersion(ui, cargo('1.2.2'), 'v1.2.3'), /1\.2\.3, and in Cargo\.toml it is 1\.2\.2/);
+  for (const tag of ['v1.2.4', '1.2.3', '']) assert.throws(() => releaseVersion(ui, cargo('1.2.3'), tag), /The tag is/);
+  releaseVersion(file('ui/package.json'), file('Cargo.toml'));
+  assert.match(file('.github/workflows/release.yml'), /release-manifest\.mjs --check-tag "\$GITHUB_REF_NAME"/);
+});
+
 test('the app and the release workflow agree', () => {
-  const file = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
   const { updater } = JSON.parse(file('src-tauri/tauri.conf.json')).plugins;
   // Otherwise an old installer could be offered under a new number.
   assert.equal(updater.requireSignedVersion, true);

@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::{fs, path::PathBuf, process::exit, thread::sleep, time::Duration};
+use std::{fs, io::Write, path::PathBuf, process::exit, thread::sleep, time::Duration};
 
 use serde::Deserialize;
 
@@ -37,8 +37,10 @@ fn main() {
             fs::copy(from, to).unwrap();
         }
         Act::Run { version, starts, writes, stays_ms } => {
-            let so_far = fs::read_to_string(&starts).unwrap_or_default();
-            fs::write(&starts, format!("{so_far}{version} {}\n", arguments.join(" "))).unwrap();
+            // Appended in one piece: several can start at the same time.
+            let mut starts = fs::OpenOptions::new().create(true).append(true).open(starts).unwrap();
+            let line = format!("{version} {}\n", arguments.join(" "));
+            starts.write_all(line.as_bytes()).unwrap();
             for (file, text) in writes {
                 fs::write(file, text).unwrap();
             }

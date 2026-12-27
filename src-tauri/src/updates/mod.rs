@@ -29,6 +29,7 @@ use wtfsonos_core::{
 pub use release::Source;
 use release::{Failure, Release};
 use this_pc::ThisPc;
+use trial::Objection;
 
 use crate::{AppState, poller};
 
@@ -167,12 +168,28 @@ impl<R: Runtime> Worker<'_, R> {
             self.tell(if self.answered { UpdateState::Current } else { UpdateState::Unknown });
             return false;
         };
-        if trial::failed_version(&self.state.store).as_ref() == Some(&version) {
-            self.problem = Some(format!(
-                "Version {version} did not work on this PC, so version {VERSION} is back."
-            ));
-            self.tell(UpdateState::Available { version });
-            return false;
+        let objection = trial::objection(&self.state.store, &version, self.pace.check);
+        self.problem = objection.map(|objection| match objection {
+            Objection::DidNotStart => {
+                format!("Version {version} did not work on this PC, so version {VERSION} is back.")
+            }
+            Objection::NeverInstalled => {
+                format!("Version {version} could not be installed on this PC after several tries.")
+            }
+            Objection::TryLater => format!(
+                "The installer of version {version} failed. WTFSONOS tries again within a day."
+            ),
+        });
+        match objection {
+            Some(Objection::DidNotStart | Objection::NeverInstalled) => {
+                self.tell(UpdateState::Available { version });
+                return false;
+            }
+            Some(Objection::TryLater) if self.host.updates_itself() => {
+                self.tell(UpdateState::Waiting { version });
+                return false;
+            }
+            _ => {}
         }
         if !self.host.updates_itself() {
             self.tell(UpdateState::Available { version });

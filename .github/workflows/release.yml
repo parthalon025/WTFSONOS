@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   # First, because everything else takes long.
-  signing-key:
+  ready:
     runs-on: ubuntu-latest
     steps:
       - name: The secrets are there
@@ -38,9 +38,11 @@ jobs:
           persist-credentials: false
       - name: The public key is there
         run: node scripts/release-manifest.mjs --check-key
+      - name: The tag matches the version of the interface and of the program
+        run: node scripts/release-manifest.mjs --check-tag "$GITHUB_REF_NAME"
 
   checks:
-    needs: signing-key
+    needs: ready
     uses: ./.github/workflows/checks.yml
     with:
       complete: true
@@ -56,11 +58,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The tag matches the version
-        shell: pwsh
-        run: |
-          $version = (Get-Content ui/package.json -Raw | ConvertFrom-Json).version
-          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME, but the version is $version." }
       # No cache: a release is built from the sources in the lock files only.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
