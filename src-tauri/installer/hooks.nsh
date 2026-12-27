@@ -426,4 +426,12 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
     !insertmacro WtfsonosRemoveFolder "${WTFSONOS_DATA}"
     !insertmacro WtfsonosRemoveFolder "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
+  ${If} $UpdateMode <> 1
+    ; Windows Search notes the app here, several times within a second, because its Start menu entry
+    ; goes. Only what is deleted after that stays away.
+    ${For} $1 1 4
+      Sleep 500
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Search\JumplistData" "${BUNDLEID}"
+    ${Next}
+  ${EndIf}
 !macroend

@@ -42,8 +42,6 @@ const TRAY_ICONS: &str = r"Control Panel\NotifyIconSettings";
 /// Windows remembers the display name of every program that ran here.
 const PROGRAM_NAMES: &str =
     r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
-/// Windows Search notes here which programs have a jump list, by app id.
-const JUMP_LISTS: &str = r"Software\Microsoft\Windows\CurrentVersion\Search\JumplistData";
 /// How `TRAY_ICONS` writes `%LOCALAPPDATA%`, where the app is installed.
 const LOCAL_DATA_FOLDER_ID: &str = "{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}";
 
@@ -191,7 +189,6 @@ async fn clean(
         ("notifications", remove_notification_keys(registry)),
         ("the tray icon", remove_tray_icon(registry, installed)),
         ("the program name", remove_program_name(registry, installed)),
-        ("the jump list", remove_jump_list(registry)),
         ("the last update", update),
     ]
     .into_iter()
@@ -259,10 +256,6 @@ fn remove_program_name(registry: &impl Registry, installed: &Installed) -> Resul
         }
     }
     Ok(())
-}
-
-fn remove_jump_list(registry: &impl Registry) -> Result<()> {
-    registry.delete_value(JUMP_LISTS, APP_ID)
 }
 
 impl Files for Clients {
@@ -471,7 +464,6 @@ mod tests {
             (RUN_APPROVED.to_owned(), "Editor", ""),
             (format!(r"{}\other.app", NOTIFICATION_KEYS[1]), "Enabled", ""),
             (format!(r"{TRAY_ICONS}\111"), "ExecutablePath", r"C:\Data\Local\Editor\editor.exe"),
-            (JUMP_LISTS.to_owned(), "other.app", ""),
             (PROGRAM_NAMES.to_owned(), r"C:\Temp\~nsu2.tmp\Un.exe.FriendlyAppName", "Editor"),
             (
                 PROGRAM_NAMES.to_owned(),
@@ -498,7 +490,6 @@ mod tests {
         registry.set(&format!(r"{TRAY_ICONS}\333"), "ExecutablePath", &short);
         registry.set(PROGRAM_NAMES, &format!("{PROGRAM}.FriendlyAppName"), "WTFSONOS");
         registry.set(PROGRAM_NAMES, r"C:\Temp\~nsu1.tmp\Un.exe.FriendlyAppName", "WTFSONOS");
-        registry.set(JUMP_LISTS, APP_ID, "");
         (registry, kept)
     }
 
