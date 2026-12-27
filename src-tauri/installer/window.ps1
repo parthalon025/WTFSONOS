@@ -5,6 +5,8 @@ param(
     [Parameter(Mandatory)][int]$Id,
     # The accessible name of a button to press first.
     [string]$Press,
+    # A place to click, as "x,y" in the units of look.nsh, which are pixels at 100 %.
+    [string]$Click,
     # Tab, Enter, Escape or Space, sent to the control that has the focus.
     [string]$Key,
     # Wait until the window shows this text.
@@ -95,6 +97,36 @@ public static class Win {
     // As assistive programs press a button: BM_CLICK. Does not wait for the answer.
     public static void Press(IntPtr button) { PostMessage(button, 0xF5, IntPtr.Zero, IntPtr.Zero); }
 
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+
+    static IntPtr Point(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
+
+    // Finds what a click of the mouse would reach, also behind other windows, and clicks it. As
+    // Windows does it: from the top down, past everything that answers HTTRANSPARENT.
+    public static bool Click(IntPtr window, double x, double y, double pageWidth) {
+        IntPtr page = IntPtr.Zero;
+        EnumChildWindows(window, (child, data) => {
+            if (!IsWindowVisible(child) || Read(t => GetClassName(child, t, 1024)) != "#32770") return true;
+            page = child;
+            return false;
+        }, IntPtr.Zero);
+        Rect all;
+        GetWindowRect(page, out all);
+        double scale = (all.R - all.L) / pageWidth;
+        int left = all.L + (int)(x * scale), top = all.T + (int)(y * scale);
+        for (IntPtr child = GetWindow(page, 5); child != IntPtr.Zero; child = GetWindow(child, 2)) {
+            Rect rect;
+            GetWindowRect(child, out rect);
+            bool inside = left >= rect.L && left < rect.R && top >= rect.T && top < rect.B;
+            if (!inside || !IsWindowVisible(child) || (int)SendMessage(child, 0x84, IntPtr.Zero, Point(left, top)) == -1) continue;
+            PostMessage(child, 0x201, (IntPtr)1, Point(left - rect.L, top - rect.T));
+            PostMessage(child, 0x202, IntPtr.Zero, Point(left - rect.L, top - rect.T));
+            return true;
+        }
+        return false;
+    }
+
     public static List<string> Texts(IntPtr window) {
         List<string> texts = new List<string>();
         EnumChildWindows(window, (child, data) => {
@@ -162,6 +194,11 @@ if ($Save) { [Win]::Save($window, $Save) }
 if ($Press) {
     if (-not $buttons.ContainsKey($Press)) { throw "There is no button '$Press'. There are: $($shown.buttons -join ' | ')" }
     [Win]::Press($buttons[$Press])
+}
+if ($Click) {
+    $x, $y = $Click -split ','
+    # PAGE_WIDTH in look.nsh.
+    if (-not [Win]::Click($window, $x, $y, 560)) { throw "A click at $Click reaches nothing." }
 }
 if ($Key) { [Win]::Key($focus, @{ Tab = 9; Enter = 13; Escape = 27; Space = 32 }[$Key]) }
 $shown | ConvertTo-Json -Depth 4 -Compress

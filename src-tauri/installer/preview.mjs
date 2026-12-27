@@ -2,7 +2,8 @@
 //
 //   node src-tauri/installer/preview.mjs <folder>
 //
-// walks through every page and saves a picture of each in the folder. The tests use the same functions. Needs the NSIS that `tauri build` fetches.
+// walks through every page and saves a picture of each in the folder. The tests use the same functions.
+// Needs the NSIS that `tauri build` fetches.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -59,8 +60,10 @@ export function buildPreview(folder, { version = '0.2.0', key, pause = 100, defi
 }
 
 /** One step with the window of a running preview: see window.ps1. Returns what it shows. */
-export function look(pid, { press, key, save, title } = {}) {
-  const options = Object.entries({ Press: press, Key: key, Save: save, Title: title }).filter(([, value]) => value);
+export function look(pid, { press, click, key, save, title } = {}) {
+  const options = Object.entries({ Press: press, Click: click, Key: key, Save: save, Title: title }).filter(
+    ([, value]) => value,
+  );
   const result = spawnSync(
     'powershell.exe',
     [
@@ -74,14 +77,17 @@ export function look(pid, { press, key, save, title } = {}) {
 }
 
 /** Walks through every page and saves its picture in `folder`. */
-async function pictures(folder) {
+export async function pictures(folder) {
   const work = mkdtempSync(path.join(os.tmpdir(), 'installer-preview-'));
   const key = `Software\\wtfsonos-preview-${process.pid}`;
   const reg = (...args) => spawnSync('reg.exe', args, { stdio: 'ignore' });
   /** Runs a program through `steps`, which are like those of `look`, with the name of a picture. */
   async function walk(program, args, steps) {
     const child = spawn(program, args, { windowsVerbatimArguments: true });
-    const ended = new Promise((resolve) => child.on('exit', resolve));
+    const ended = new Promise((resolve, reject) => {
+      child.on('exit', resolve);
+      child.on('error', reject);
+    });
     try {
       for (const { name, ...step } of steps) {
         look(child.pid, { ...step, ...(name && { save: path.join(folder, `${name}.png`) }) });
@@ -104,6 +110,9 @@ async function pictures(folder) {
       { key: 'Enter' },
       { name: 'installing', title: 'Installing WTFSONOS' },
     ]);
+    // The one before is ended halfway. This one writes the uninstaller.
+    const whole = spawnSync(program, ['/S']);
+    if (whole.status !== 0) throw new Error(`The preview ended with ${whole.status}.`);
     for (const [name, version] of [['repair', '0.2.0'], ['update', '0.1.0'], ['newer', '0.9.0']]) {
       reg('add', `HKCU\\${key}`, '/v', 'DisplayVersion', '/d', version, '/f', '/reg:64');
       await walk(program, [], [{ name }]);

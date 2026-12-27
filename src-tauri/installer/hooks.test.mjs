@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { localFolders, pathsIn, remapFlags } from './build.mjs';
-import { buildPreview, compile, look, nsis } from './preview.mjs';
+import { buildPreview, compile, look, nsis, pictures } from './preview.mjs';
 
 const skip = nsis ? false : 'NSIS is not here: build the installer once';
 
@@ -340,6 +340,30 @@ describe('the installer pages', { skip }, () => {
     assert.equal(removed(), false);
   });
 
+  // The boxes of look.nsh and hooks.nsh: 40 from the left, and a few pixels inside an edge.
+  test('a click anywhere in a button counts, not only on its words', async () => {
+    const program = preview({ pause: 400 });
+    for (const corner of ['43,347', '237,389']) {
+      const run = open(program);
+      look(run.pid, { title: 'Install WTFSONOS', click: corner });
+      look(run.pid, { title: 'Installing WTFSONOS' });
+      run.kill();
+      await run.ended;
+    }
+    const { open: openUninstaller, removed } = await uninstaller();
+    const stay = openUninstaller();
+    look(stay.pid, { title: 'We are breaking up', click: '517,389' });
+    assert.equal(await stay.ended, 1);
+    for (const [corner, what] of [['517,187', 'everything'], ['43,331', 'program']]) {
+      const run = openUninstaller();
+      look(run.pid, { title: 'We are breaking up', click: corner });
+      look(run.pid, { title: "It's over", click: '237,347' });
+      await run.ended;
+      assert.equal(removed(), `removed:${what}`);
+      rmSync(path.join(folder, 'preview', 'removed.txt'));
+    }
+  });
+
   test('a program that has decided already gets the progress and no question', async () => {
     const setup = open(preview({ pause: 400 }), ['/P']);
     assert.deepEqual(look(setup.pid, { title: 'Installing WTFSONOS' }).buttons, []);
@@ -382,6 +406,19 @@ describe('the installer pages', { skip }, () => {
   });
 });
 
+test('the preview saves a picture of every page and leaves nothing behind', { skip }, async () => {
+  const before = readdirSync(os.tmpdir()).filter((name) => name.startsWith('installer-preview-'));
+  await pictures(folder);
+  assert.deepEqual(
+    readdirSync(folder).sort(),
+    ['goodbye-ask-everything', 'goodbye-ask', 'goodbye-done', 'goodbye-failed', 'goodbye-working', 'install-failed',
+      'install', 'installing', 'newer', 'repair', 'unsupported', 'update'].map((name) => `${name}.png`).sort(),
+  );
+  const after = readdirSync(os.tmpdir()).filter((name) => name.startsWith('installer-preview-'));
+  assert.deepEqual(after, before);
+  assert.notEqual(reg('query', `HKCU\\${KEY}`, '/reg:64').status, 0);
+});
+
 test('our pages end the installer before the pages of the template', () => {
   const hooks = readFileSync(new URL('hooks.nsh', import.meta.url), 'utf8');
   for (const name of ['WtfsonosEnd', 'un.WtfsonosEnd']) {
@@ -404,6 +441,9 @@ test('the pages use the colours of the interface', () => {
   assert.deepEqual(['GROUND', 'INK', 'MUTED', 'LINE', 'ACCENT'].map((name) => ours(`PAPER_${name}`)),
     ['paper', 'ink', 'ink-muted', 'line', 'accent'].map(light));
   assert.equal(ours('BLACK_ACCENT'), dark('accent'));
+  // And no others, whichever way they are written.
+  const elsewhere = look.replace(/^!define (PAPER|BLACK)_\w+ +"\w{6}"$/gm, '');
+  assert.deepEqual(elsewhere.match(/(?<!\w)(0x)?[0-9A-F]{6}(?!\w)/gi), null);
 });
 
 test('a program that names a folder of this PC is found, however the path is written', () => {

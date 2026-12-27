@@ -126,7 +126,7 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
     !insertmacro PageLine $R0 48
     !insertmacro PageStatic $R0 ${PAGE_MARGIN} ${BODY_TOP} ${PAGE_INNER} 72 "$R3" $PageWordsFont INK GROUND $0
     !insertmacro PageStatic $R0 ${PAGE_MARGIN} 284 ${PAGE_INNER} 40 "Unofficial. Not affiliated with Sonos, Inc.$\nFree and open source, under the MIT license." $PageSmallFont MUTED GROUND $0
-    !insertmacro PageOneButton $R0 "$R4" "$R4 ${PRODUCTNAME}" PagePress $R5
+    !insertmacro PageOneButton "$R4" "$R4 ${PRODUCTNAME}" PagePress $R5
     ${NSD_SetFocus} $R5
     ${NSD_CreateTimer} PageFollowFocus 40
     nsDialogs::Show
@@ -278,7 +278,7 @@ UninstPage custom un.WtfsonosEnd un.PageLeave
     !insertmacro PageFocusFrame $R0
     !insertmacro PageText $R0 "It's over" "${PRODUCTNAME} is gone. Your speakers are all yours."
     !insertmacro PageLine $R0 ${PAGE_INNER}
-    !insertmacro PageOneButton $R0 "Goodbye" "Goodbye. Close the uninstaller." un.PagePress $R5
+    !insertmacro PageOneButton "Goodbye" "Goodbye. Close the uninstaller." un.PagePress $R5
     ${NSD_SetFocus} $R5
     ${NSD_CreateTimer} un.PageFollowFocus 40
     !insertmacro PageAnnounce $PageTitle "It's over. The uninstall is finished. ${PRODUCTNAME} is gone. Your speakers are all yours."

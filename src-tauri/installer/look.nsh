@@ -71,6 +71,21 @@ Var PageFocus        ; The control that the frame is around.
 !define PAGE_SYSTEM_LINE   8
 !define PAGE_SYSTEM_ACCENT 13
 
+; One of the colours above as a number, for the calls of Windows that take BBGGRR.
+!macro PageColorNumber color result
+  Push $8
+  Push $9
+  IntOp $8 0x${color} & 0xFF
+  IntOp $8 $8 << 16
+  IntOp $9 0x${color} & 0xFF00
+  IntOp $8 $8 | $9
+  IntOp $9 0x${color} >> 16
+  IntOp $8 $8 | $9
+  Pop $9
+  Exch $8
+  Pop ${result}
+!macroend
+
 ; Adds a text or a filled rectangle to `parent`, which nsDialogs need not know.
 !macro PageStatic parent x y width height text font ink ground result
   !insertmacro PagePx ${x} $4
@@ -129,14 +144,16 @@ Var PageFocus        ; The control that the frame is around.
   !insertmacro PageColor $HWNDPARENT INK GROUND
   GetDlgItem $0 $HWNDPARENT 1018
   !insertmacro PageColor $0 INK GROUND
-  ; The title bar takes the colour of the page. DWMWA_USE_IMMERSIVE_DARK_MODE, _CAPTION_COLOR (BBGGRR).
+  ; The title bar takes the colour of the page. DWMWA_USE_IMMERSIVE_DARK_MODE, _CAPTION_COLOR.
   ${If} $PageContrast <> 1
     ${If} $PageGround == "black"
       System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4)'
-      System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0x0A0A0A, i 4)'
+      !insertmacro PageColorNumber ${BLACK_GROUND} $0
+      System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i r0, i 4)'
     ${Else}
       System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 0, i 4)'
-      System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i 0xFAFAFA, i 4)'
+      !insertmacro PageColorNumber ${PAPER_GROUND} $0
+      System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 35, *i r0, i 4)'
     ${EndIf}
   ${EndIf}
   System::Call 'user32::InvalidateRect(p $HWNDPARENT, p 0, i 1)'
@@ -367,8 +384,21 @@ Var PageFocus        ; The control that the frame is around.
   nsDialogs::SetUserData ${result} "$4 $5 $6 $7"
 !macroend
 
-; One of several choices: a frame, and a note below the name when `note` is not empty. A press on the
-; note counts too.
+; The whole box of a button, for the mouse: the link is only as high as its text. It comes after all
+; that lies on it. Lines and frames let a press through, because they are statics without SS_NOTIFY.
+!macro PageSurface y width height ground press
+  !insertmacro PagePx ${PAGE_MARGIN} $4
+  !insertmacro PagePx ${y} $5
+  !insertmacro PagePx ${width} $6
+  !insertmacro PagePx ${height} $7
+  nsDialogs::CreateControl STATIC ${DEFAULT_STYLES}|${SS_NOTIFY} 0 $4 $5 $6 $7 ""
+  Pop $0
+  !insertmacro PageColor $0 INK ${ground}
+  ${NSD_OnClick} $0 ${press}
+!macroend
+
+; One of several choices: a frame, and a note below the name when `note` is not empty. A press
+; anywhere in the frame counts.
 !macro PageChoice parent y height name note spoken press result
   !insertmacro PageButton ${y} ${PAGE_INNER} ${height} 12 "${name}" INK GROUND "${spoken}" ${press} ${result}
   !if "${note}" != ""
@@ -393,12 +423,13 @@ Var PageFocus        ; The control that the frame is around.
   !insertmacro PageStatic ${parent} ${PAGE_MARGIN} $8 ${PAGE_INNER} 1 "" 0 INK LINE $0
   !insertmacro PageStatic ${parent} ${PAGE_MARGIN} ${y} 1 ${height} "" 0 INK LINE $0
   !insertmacro PageStatic ${parent} $9 ${y} 1 ${height} "" 0 INK LINE $0
+  !insertmacro PageSurface ${y} ${PAGE_INNER} ${height} GROUND ${press}
 !macroend
 
 ; The one button of a page, as a filled surface.
-!macro PageOneButton parent name spoken press result
+!macro PageOneButton name spoken press result
   !insertmacro PageButton ${BUTTON_TOP} 200 ${BUTTON_HEIGHT} 12 "${name}" GROUND INK "${spoken}" ${press} ${result}
-  !insertmacro PageStatic ${parent} ${PAGE_MARGIN} ${BUTTON_TOP} 200 ${BUTTON_HEIGHT} "" 0 GROUND INK $0
+  !insertmacro PageSurface ${BUTTON_TOP} 200 ${BUTTON_HEIGHT} INK ${press}
 !macroend
 
 ; Turns the template's progress page into ours: the same words and line, and the line moves.
@@ -441,16 +472,16 @@ Var PageFocus        ; The control that the frame is around.
   IntOp $7 $7 - 1
   System::Call 'gdi32::CreateRectRgn(i 1, i 1, i r6, i r7) p .r1'
   System::Call 'user32::SetWindowRgn(p r0, p r1, i 1)'
-  ; PBM_SETBARCOLOR and PBM_SETBKCOLOR take BBGGRR.
+  ; For PBM_SETBARCOLOR and PBM_SETBKCOLOR.
   ${If} $PageContrast = 1
     System::Call 'user32::GetSysColor(i ${PAGE_SYSTEM_ACCENT}) i .r1'
     System::Call 'user32::GetSysColor(i ${PAGE_SYSTEM_GROUND}) i .r2'
   ${ElseIf} $PageGround == "black"
-    StrCpy $1 0x3C8AF0
-    StrCpy $2 0x6B6B6B
+    !insertmacro PageColorNumber ${BLACK_ACCENT} $1
+    !insertmacro PageColorNumber ${BLACK_LINE} $2
   ${Else}
-    StrCpy $1 0x1A72E8
-    StrCpy $2 0xE1E3E3
+    !insertmacro PageColorNumber ${PAPER_ACCENT} $1
+    !insertmacro PageColorNumber ${PAPER_LINE} $2
   ${EndIf}
   SendMessage $0 0x0409 0 $1
   SendMessage $0 0x2001 0 $2
