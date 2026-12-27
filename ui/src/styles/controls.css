@@ -1,0 +1,303 @@
+/* Buttons, fields, switches and sliders. */
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control);
+  padding-inline: var(--space-3);
+  border: var(--stroke-hair) solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-quick);
+}
+
+.button:hover:not(:disabled) {
+  background: var(--color-well);
+}
+
+.button:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+}
+
+.button.primary {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+  color: var(--color-on-ink);
+}
+
+.button.quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.button.icon-only {
+  min-width: var(--control);
+  padding-inline: 0;
+}
+
+.row.end {
+  align-items: flex-end;
+}
+
+.button[aria-pressed='true'],
+.button[aria-expanded='true'] {
+  border-color: var(--color-ink);
+  background: var(--color-well);
+}
+
+.button.primary[aria-pressed='true'] {
+  background: var(--color-ink);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control);
+  padding-inline: var(--space-3);
+  border: var(--stroke-hair) solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-small);
+}
+
+textarea.input {
+  padding-block: var(--space-2);
+  resize: vertical;
+}
+
+.input::placeholder {
+  color: var(--color-ink-muted);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  width: var(--check);
+  height: var(--check);
+  margin: 0;
+  accent-color: var(--color-ink);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control);
+  cursor: pointer;
+}
+
+/* A switch is a checkbox drawn as a track and a knob. */
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--control);
+  cursor: pointer;
+}
+
+.switch input {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  border: var(--stroke-hair) solid var(--color-line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-well);
+  cursor: pointer;
+}
+
+.switch input::after {
+  content: '';
+  position: absolute;
+  top: calc(var(--switch-gap) - var(--stroke-hair));
+  left: calc(var(--switch-gap) - var(--stroke-hair));
+  width: calc(var(--switch-height) - var(--switch-gap) * 2);
+  height: calc(var(--switch-height) - var(--switch-gap) * 2);
+  border-radius: var(--radius-pill);
+  background: var(--color-ink-muted);
+  transition: translate var(--duration-quick);
+}
+
+.switch input:checked {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+}
+
+.switch input:checked::after {
+  translate: calc(var(--switch-width) - var(--switch-height)) 0;
+  background: var(--color-on-ink);
+}
+
+/* A row of choices, one of which is chosen, and a list of things to tick. */
+.checks,
+.segments {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.checks legend,
+.segments legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+
+.segments > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.segments label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control);
+  min-height: var(--control);
+  padding-inline: var(--space-3);
+  border: var(--stroke-hair) solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+.segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segments label:has(:checked) {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+  color: var(--color-on-ink);
+}
+
+.segments label:has(:focus-visible) {
+  outline: var(--stroke-focus) solid var(--color-focus);
+  outline-offset: var(--stroke-focus);
+}
+
+/* Sliders. --fill is how far along the value is. */
+.range {
+  appearance: none;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: var(--control);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.range::-webkit-slider-runnable-track {
+  height: var(--track);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right, var(--color-ink) var(--fill, 0%), var(--color-line) var(--fill, 0%));
+}
+
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((var(--track) - var(--thumb)) / 2);
+  border: var(--stroke-focus) solid var(--color-ink);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+}
+
+.range:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.slider output {
+  flex: none;
+  min-width: var(--readout);
+  font-size: var(--text-small);
+  text-align: right;
+}
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@media (forced-colors: active) {
+  .range::-webkit-slider-runnable-track {
+    background: CanvasText;
+  }
+
+  .range::-webkit-slider-thumb {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .switch input {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .switch input::after {
+    background: CanvasText;
+  }
+
+  .switch input:checked {
+    border-color: Highlight;
+    background: Highlight;
+  }
+
+  .switch input:checked::after {
+    background: HighlightText;
+  }
+
+  .button[aria-pressed='true'],
+  .button.primary,
+  .segments label:has(:checked),
+  [aria-current] {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

@@ -8,6 +8,12 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
   background: var(--color-paper);
@@ -16,19 +22,90 @@ body {
   font-size: var(--text-body);
   font-weight: var(--weight-body);
   line-height: var(--leading-body);
+  -webkit-font-smoothing: antialiased;
 }
 
-button {
-  min-height: var(--control);
-  padding-inline: var(--space-4);
-  border: var(--stroke-hair) solid var(--color-line-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: inherit;
-  font: inherit;
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+h2 {
+  font-size: var(--text-heading);
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-title);
+  line-height: var(--leading-tight);
+}
+
+h3 {
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
 }
 
 :focus-visible {
   outline: var(--stroke-focus) solid var(--color-focus);
   outline-offset: var(--stroke-focus);
+}
+
+/* The mono uppercase label. */
+.label,
+legend {
+  color: var(--color-ink-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.muted {
+  color: var(--color-ink-muted);
+}
+
+.small {
+  font-size: var(--text-small);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.accent {
+  color: var(--color-accent-text);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: var(--stroke-hair);
+  height: var(--stroke-hair);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.icon {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: var(--stroke-icon);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }

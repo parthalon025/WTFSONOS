@@ -17,7 +17,10 @@ export function useBackend(): Backend {
 /** The real backend inside the app. In a browser during development, the mock. */
 export async function connect(): Promise<Backend> {
   if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
-    return (await import('./mock')).createMockBackend();
+    const mock = (await import('./mock')).createMockBackend();
+    // A script loaded before the page can arrange the pretend household, for screenshots.
+    (window as { mockSetup?: (backend: typeof mock) => void }).mockSetup?.(mock);
+    return mock;
   }
   return (await import('./tauri')).tauriBackend;
 }

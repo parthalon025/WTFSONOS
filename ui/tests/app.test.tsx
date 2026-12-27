@@ -1,39 +1,387 @@
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+// What a person sees and what reaches the speakers: rooms, playing, the queue and music.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, test } from 'vitest';
 
-import { App } from '../src/App';
-import { BackendContext, currentWindow } from '../src/contract';
-import { type MockBackend, createMockBackend } from '../src/contract/mock';
+import { currentWindow } from '../src/contract';
+import { createMockBackend } from '../src/contract/mock';
+import { open, sent, show } from './show';
 
-function show(backend: MockBackend = createMockBackend()) {
-  render(
-    <BackendContext value={backend}>
-      <App />
-    </BackendContext>,
-  );
-  return backend;
-}
+const card = async (name: string) => {
+  const title = await screen.findByRole('button', { name: new RegExp(`^${name} ?(Nothing|Playing|Paused)`) });
+  const item = title.closest('li');
+  if (!item) throw new Error(`no card for ${name}`);
+  return within(item);
+};
 
-test('shows every room and what it plays', async () => {
-  show();
-  expect(await screen.findByText('Workshop')).toBeInTheDocument();
-  expect(screen.getAllByRole('listitem')).toHaveLength(6);
-  expect(screen.getByText('Track 2')).toBeInTheDocument();
+test('shows every room, and a click pauses the one playing', async () => {
+  const { backend, user } = show();
+  for (const room of ['Boathouse', 'Cinema', 'Greenhouse', 'Lighthouse', 'Observatory', 'Workshop']) {
+    expect(await screen.findByRole('slider', { name: `Volume, ${room}` })).toBeInTheDocument();
+  }
+  await user.click((await card('Workshop')).getByRole('button', { name: 'Pause Workshop' }));
+  expect(sent(backend).at(-1)).toEqual({ command: 'pause', args: { room: 'workshop' } });
+  expect((await card('Workshop')).getByRole('button', { name: 'Play Workshop' })).toBeInTheDocument();
 });
 
-test('a click pauses the room, and the screen follows the event', async () => {
-  const backend = show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Pause Workshop' }));
-  expect(backend.calls.at(-1)).toEqual({ command: 'pause', args: { room: 'workshop' } });
-  expect(await screen.findByRole('button', { name: 'Play Workshop' })).toBeInTheDocument();
+test('volume moves by slider, button, wheel and mute', async () => {
+  const { backend, user } = show();
+  const slider = await screen.findByRole('slider', { name: 'Volume, Workshop' });
+
+  await user.click(screen.getByRole('button', { name: 'Volume, Workshop: up' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'adjust_room_volume',
+    args: { room: 'workshop', delta: 2 },
+  });
+  await waitFor(() => {
+    expect(slider).toHaveValue('22');
+  });
+
+  fireEvent.change(slider, { target: { value: '40' } });
+  await waitFor(() => {
+    expect(sent(backend).at(-1)).toEqual({
+      command: 'set_room_volume',
+      args: { room: 'workshop', level: 40 },
+    });
+  });
+
+  fireEvent.wheel(slider, { deltaY: 100 });
+  await waitFor(() => {
+    expect(sent(backend).at(-1)).toEqual({
+      command: 'adjust_room_volume',
+      args: { room: 'workshop', delta: -2 },
+    });
+  });
+
+  await user.click(screen.getByRole('button', { name: 'Mute Workshop' }));
+  expect(screen.getByRole('button', { name: 'Mute Workshop' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('an error says what happened and what to do', async () => {
+test('a volume set elsewhere shows, even when it is the one the slider started from', async () => {
+  const { backend } = show();
+  const slider = await screen.findByRole('slider', { name: 'Volume, Workshop' });
+  fireEvent.change(slider, { target: { value: '40' } });
+  await waitFor(() => {
+    expect(slider).toHaveValue('40');
+  });
+  await act(() => backend.call('set_room_volume', { room: 'workshop', level: 20 }));
+  expect(slider).toHaveValue('20');
+});
+
+test('tick rooms to group them, then move the group volume, save the group and ungroup', async () => {
+  const { backend, user } = show();
+  await user.click((await card('Workshop')).getByRole('button', { name: 'Group Workshop' }));
+  const editor = await card('Workshop');
+  expect(editor.getByRole('checkbox', { name: 'Workshop' })).toBeDisabled();
+  await user.click(editor.getByRole('checkbox', { name: 'Greenhouse' }));
+  await user.click(editor.getByRole('button', { name: 'Apply' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'set_group_members',
+    args: { coordinator: 'workshop', members: ['workshop', 'greenhouse'] },
+  });
+
+  const group = await screen.findByRole('slider', { name: 'Volume, group Workshop + Greenhouse' });
+  fireEvent.focus(group);
+  fireEvent.change(group, { target: { value: '30' } });
+  await waitFor(() => {
+    expect(sent(backend).map(({ command }) => command)).toContain('set_group_volume');
+  });
+  expect(sent(backend).map(({ command }) => command)).toContain('begin_group_volume');
+
+  await user.click((await card('Workshop \\+ Greenhouse')).getByRole('button', { name: /^Group / }));
+  await user.type(screen.getByRole('textbox', { name: 'Save this group as' }), 'Downstairs');
+  await user.click(screen.getByRole('button', { name: 'Save group' }));
+  const saved = await screen.findByRole('region', { name: 'Saved groups' });
+  expect(within(saved).getByText('Downstairs')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Ungroup all' }));
+  await user.click(within(saved).getByRole('button', { name: 'Use Downstairs' }));
+  expect(
+    await screen.findByRole('slider', { name: 'Volume, group Workshop + Greenhouse' }),
+  ).toBeInTheDocument();
+});
+
+test('music moves to another room', async () => {
+  const { backend, user } = show();
+  await user.click((await card('Workshop')).getByRole('button', { name: 'Group Workshop' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Move music to' }), 'Boathouse');
+  await user.click(screen.getByRole('button', { name: 'Move' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'move_playback',
+    args: { from: 'workshop', to: 'boathouse', keepSourceJoined: false },
+  });
+});
+
+test('now playing offers only what the source allows', async () => {
+  const { backend, user } = show();
+  await open(user, 'Now playing');
+  expect(screen.getByRole('heading', { name: 'Track 2' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Next track' }));
+  expect(await screen.findByRole('heading', { name: 'Track 3' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Repeat: off' }));
+  expect(await screen.findByRole('button', { name: 'Repeat: all' })).toHaveAttribute('aria-pressed', 'true');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Sleep timer' }), '30 minutes');
+  expect(await screen.findByRole('combobox', { name: 'Sleep timer: 30:00 left' })).toBeInTheDocument();
+
+  // A line-in has nothing to skip or shuffle.
+  await user.click(screen.getByRole('button', { name: 'Line-in: Workshop' }));
+  expect(await screen.findByRole('heading', { name: 'Turntable' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Next track' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Shuffle' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'TV' })).not.toBeInTheDocument();
+
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Room' }), 'Cinema');
+  await user.click(screen.getByRole('button', { name: 'TV' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'switch_source',
+    args: { room: 'cinema', source: { kind: 'tv' } },
+  });
+});
+
+test('the queue can be reordered, trimmed, saved and cleared', async () => {
+  const { backend, user } = show();
+  await open(user, 'Queue');
+  const titles = () =>
+    within(screen.getByRole('list', { name: 'Queue' }))
+      .getAllByRole('listitem')
+      .map((row) => row.querySelector('.title')?.textContent);
+  await screen.findByRole('list', { name: 'Queue' });
+
+  await user.click(screen.getByRole('button', { name: 'Move Track 1 down' }));
+  await waitFor(() => {
+    expect(titles().slice(0, 2)).toEqual(['Track 2', 'Track 1']);
+  });
+  await user.click(screen.getByRole('checkbox', { name: 'Select Track 2' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Select Track 3' }));
+  await user.click(screen.getByRole('button', { name: 'Remove selected' }));
+  await waitFor(() => {
+    expect(titles()).toHaveLength(10);
+  });
+
+  await user.click(screen.getByRole('button', { name: 'Save as playlist' }));
+  await user.type(screen.getByRole('textbox', { name: 'Playlist name' }), 'Keepers');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Saved Keepers.')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Clear' }));
+  const question = screen.getByRole('dialog', { name: 'Clear the queue?' });
+  expect(sent(backend).map(({ command }) => command)).not.toContain('clear_queue');
+  await user.click(within(question).getByRole('button', { name: 'Clear' }));
+  expect(await screen.findByText('The queue is empty.')).toBeInTheDocument();
+});
+
+test('an edit of a list that changed elsewhere says so and reads it again', async () => {
+  const { backend, user } = show();
+  await open(user, 'Queue');
+  await screen.findByRole('list', { name: 'Queue' });
+  backend.fail('move_in_queue', {
+    kind: 'listChanged',
+    message: 'The list changed while you were editing it.',
+    nextStep: 'Refresh and try again.',
+  });
+  const reads = () => backend.calls.filter(({ command }) => command === 'get_queue').length;
+  const before = reads();
+  await user.click(screen.getByRole('button', { name: 'Move Track 1 down' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Refresh and try again.');
+  await waitFor(() => {
+    expect(reads()).toBeGreaterThan(before);
+  });
+});
+
+test('favorites play in the chosen room', async () => {
+  const { backend, user } = show();
+  await open(user, 'Music');
+  await user.click(await screen.findByRole('button', { name: 'Play Placeholder Radio in Workshop' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'play_item',
+    args: { room: 'workshop', item: 'FV:2/1', mode: 'replace' },
+  });
+  await user.click(screen.getByRole('button', { name: 'More for Test & Measure' }));
+  await user.click(screen.getByRole('button', { name: 'Add to queue' }));
+  expect(sent(backend).at(-1)?.args).toMatchObject({ item: 'FV:2/2', mode: 'add' });
+});
+
+test('playlists are created, renamed and deleted', async () => {
+  const { user } = show();
+  await open(user, 'Music');
+  await user.click(screen.getByRole('button', { name: 'Playlists' }));
+  await user.type(screen.getByRole('textbox', { name: 'New playlist' }), 'Late');
+  await user.click(screen.getByRole('button', { name: 'Create' }));
+  await user.click(await screen.findByRole('button', { name: /^Late/ }));
+  expect(await screen.findByText(/This playlist is empty/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Rename' }));
+  const name = screen.getByRole('textbox', { name: 'New name' });
+  await user.clear(name);
+  await user.type(name, 'Later');
+  await user.click(screen.getByRole('button', { name: 'Save name' }));
+  expect(await screen.findByRole('heading', { name: 'Later' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Delete' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  expect(await screen.findByRole('list', { name: 'Playlists' })).not.toHaveTextContent('Later');
+});
+
+test('radio, library, search, links and history', async () => {
+  const { backend, user } = show();
+  await open(user, 'Music');
+
+  await user.click(screen.getByRole('button', { name: 'Radio' }));
+  await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Harbour FM');
+  await user.type(screen.getByRole('textbox', { name: 'Stream address' }), 'https://radio.example.com/live');
+  await user.click(screen.getByRole('button', { name: 'Add station' }));
+  expect(await screen.findByText('Harbour FM')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Library' }));
+  await user.click(await screen.findByRole('button', { name: /^Artists/ }));
+  await user.click(await screen.findByRole('button', { name: /^The Placeholders/ }));
+  expect(await screen.findByRole('list', { name: 'The Placeholders' })).toHaveTextContent('Test & Measure');
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Search in' }), 'Tracks');
+  await user.type(screen.getByRole('searchbox', { name: 'Words' }), 'track 25');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(await screen.findByRole('list', { name: 'Search results' })).toHaveTextContent('Track 25');
+
+  await user.click(screen.getByRole('button', { name: 'Paste a link' }));
+  const link = screen.getByRole('textbox', { name: 'Link' });
+  await user.type(link, 'https://tidal.com/album/1');
+  await user.click(screen.getByRole('button', { name: 'Check link' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('TIDAL is not linked');
+  await user.clear(link);
+  await user.type(link, 'https://open.spotify.com/album/1');
+  await user.click(screen.getByRole('button', { name: 'Check link' }));
+  await user.click(await screen.findByRole('button', { name: 'Play now' }));
+  expect(sent(backend).at(-1)?.command).toBe('play_share_link');
+
+  await user.click(screen.getByRole('button', { name: 'Recent' }));
+  expect(await screen.findByRole('list', { name: 'Recently played' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Clear history' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear' }));
+  expect(await screen.findByText('Nothing played yet.')).toBeInTheDocument();
+});
+
+test('a long library list has pages', async () => {
+  const { user } = show();
+  await open(user, 'Music');
+  await user.click(screen.getByRole('button', { name: 'Library' }));
+  await user.click(await screen.findByRole('button', { name: /^Tracks/ }));
+  expect(await screen.findByText('1–100 of 250')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(await screen.findByText('101–200 of 250')).toBeInTheDocument();
+});
+
+test('a command that fails says what happened and what to do', async () => {
+  const { backend, user } = show();
+  backend.fail('pause', { kind: 'unreachable', message: 'No answer.', nextStep: 'Check the power.' });
+  await user.click((await card('Workshop')).getByRole('button', { name: 'Pause Workshop' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('No answer.Check the power.');
+  await user.click(within(alert).getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('before the speakers answer, a first run welcomes and a later one shows the last rooms', async () => {
+  const first = createMockBackend();
+  first.stub('get_cached_system', () => null);
+  first.stub('get_system', () => new Promise(() => {}));
+  const view = show('main', first);
+  expect(await screen.findByRole('heading', { name: 'Welcome to WTFSONOS' })).toBeInTheDocument();
+  view.unmount();
+
+  const later = createMockBackend();
+  later.stub('get_system', () => new Promise(() => {}));
+  show('main', later);
+  expect(await screen.findByText('Showing the last known rooms. Updating…')).toBeInTheDocument();
+  expect(screen.getByRole('slider', { name: 'Volume, Workshop' })).toBeInTheDocument();
+});
+
+test('with no speakers, one can be added by address', async () => {
   const backend = createMockBackend();
-  backend.fail('get_system', { kind: 'upnpDisabled', message: 'UPnP is off.', nextStep: 'Turn it on.' });
-  show(backend);
-  expect(await screen.findByRole('alert')).toHaveTextContent('UPnP is off. Turn it on.');
+  backend.stub('get_cached_system', () => null);
+  backend.stub('get_system', () => ({ rooms: [], groups: [], stale: false }));
+  const { user } = show('main', backend);
+  expect(await screen.findByRole('heading', { name: 'No speakers found' })).toBeInTheDocument();
+  await user.type(screen.getByRole('textbox', { name: 'Speaker address' }), 'speaker.local');
+  await user.click(screen.getByRole('button', { name: 'Add speaker' }));
+  expect(sent(backend)).toContainEqual({ command: 'add_speaker', args: { address: 'speaker.local' } });
+});
+
+test('UPnP switched off explains how to switch it on', async () => {
+  const backend = createMockBackend();
+  backend.fail('get_system', {
+    kind: 'upnpDisabled',
+    message: 'Blocked.',
+    nextStep: 'Turn on UPnP.',
+  });
+  const { user } = show('main', backend);
+  expect(await screen.findByRole('heading', { name: 'UPnP is switched off' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Open Sonos help' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'open_external_page',
+    args: { page: 'connectionSecurityHelp' },
+  });
+  backend.heal('get_system');
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'Rooms' })).toBeInTheDocument();
+});
+
+test('losing the speakers keeps the rooms on screen and says so', async () => {
+  const { backend } = show();
+  await screen.findByRole('slider', { name: 'Volume, Workshop' });
+  act(() => {
+    backend.emit('connection-changed', {
+      kind: 'unreachable',
+      message: 'No answer.',
+      nextStep: 'Check the network.',
+    });
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('Offline');
+  expect(screen.getByRole('slider', { name: 'Volume, Workshop' })).toBeInTheDocument();
+  act(() => {
+    backend.emit('connection-changed', null);
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+test('the flyout keeps some views under More, and Escape hides it', async () => {
+  const { backend, user } = show('flyout');
+  await open(user, 'More');
+  await user.click(screen.getByRole('button', { name: 'Alarms' }));
+  expect(await screen.findByRole('heading', { name: 'Alarms' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Open the full window' }));
+  expect(sent(backend).at(-1)).toEqual({ command: 'show_window', args: { window: 'main' } });
+  await user.keyboard('{Escape}');
+  expect(sent(backend).at(-1)).toEqual({ command: 'hide_window', args: { window: 'flyout' } });
+});
+
+test('the mini player plays, skips and changes volume', async () => {
+  const { backend, user } = show('mini');
+  expect(await screen.findByText('Track 2')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Next track' }));
+  expect(await screen.findByText('Track 3')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Volume, Workshop: up' }));
+  await user.click(screen.getByRole('button', { name: 'Close the mini player' }));
+  expect(sent(backend).at(-1)).toEqual({ command: 'hide_window', args: { window: 'mini' } });
+});
+
+test('a hidden room is left out of the rooms and the picker', async () => {
+  const backend = createMockBackend();
+  await backend.call('change_setting', { change: { setting: 'hiddenRooms', value: ['boathouse'] } });
+  show('main', backend);
+  await screen.findByRole('slider', { name: 'Volume, Workshop' });
+  await waitFor(() => {
+    expect(screen.queryByRole('slider', { name: 'Volume, Boathouse' })).not.toBeInTheDocument();
+  });
+  expect(screen.queryByRole('option', { name: 'Boathouse' })).not.toBeInTheDocument();
+  expect(screen.getByText(/Some rooms are hidden/)).toBeInTheDocument();
+});
+
+test('the tray menu can ask for a page', async () => {
+  const { backend } = show();
+  await screen.findByRole('heading', { name: 'Rooms' });
+  act(() => {
+    backend.emit('navigate', 'alarms');
+  });
+  expect(screen.getByRole('heading', { name: 'Alarms' })).toBeInTheDocument();
 });
 
 test('the address says which window this is', () => {
