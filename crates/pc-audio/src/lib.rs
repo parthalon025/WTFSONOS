@@ -44,7 +44,7 @@ use crate::{
     clips::LocalClips,
     devices::Devices,
     engine::{Command, Engine},
-    speaker::Speaker,
+    speaker::{CoreCommands, Speaker},
     stream::LocalStreams,
     windows::WindowsDevices,
 };
@@ -91,7 +91,7 @@ pub trait LocalPcAudio: PcAudio {
 pub fn start(controller: Arc<dyn Controller>, store: Store) -> Result<Arc<dyn LocalPcAudio>> {
     let devices: Arc<dyn Devices> = Arc::new(WindowsDevices);
     let streams = Arc::new(LocalStreams(devices.clone()));
-    let engine = Engine::new(Speaker(controller), devices.clone(), streams, store)?;
+    let engine = Engine::new(speaker_of(controller), devices.clone(), streams, store)?;
     let (pc_audio, commands) = ThisPc::new(&engine, devices);
 
     let failed = |e: std::io::Error| Error::System(e.to_string());
@@ -112,7 +112,7 @@ pub fn start(controller: Arc<dyn Controller>, store: Store) -> Result<Arc<dyn Lo
 /// playing, without starting music. For uninstall, after the app has ended: it starts nothing, and
 /// does nothing when nothing was changed. One failure does not stop the rest.
 pub async fn restore_everything(controller: Arc<dyn Controller>, store: Store) -> Result<()> {
-    restore::everything(&WindowsDevices, &Speaker(controller), &store).await
+    restore::everything(&WindowsDevices, &speaker_of(controller), &store).await
 }
 
 /// Serves announcement clips to speakers.
@@ -129,6 +129,10 @@ pub async fn serve_to_assistants(pc_audio: Arc<dyn PcAudio>) -> Result<()> {
 /// each call, so the app may start later. While it is not running, calls fail and say so.
 pub fn connect_to_app() -> Arc<dyn PcAudio> {
     Arc::new(AppPcAudio(assistants::pipe_name()))
+}
+
+fn speaker_of(controller: Arc<dyn Controller>) -> Speaker {
+    Speaker(Arc::new(CoreCommands(controller)))
 }
 
 /// Passes commands to the engine, which runs elsewhere.
@@ -180,5 +184,34 @@ impl PcAudio for ThisPc {
 impl LocalPcAudio for ThisPc {
     fn changes(&self) -> watch::Receiver<PcAudioStatus> {
         self.status.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use wtfsonos_core::{
+        Caller, ControllerConfig, SonosController, discovery::StaticDiscovery, types::PcAudioState,
+    };
+
+    use super::*;
+
+    /// Not an async test: the app starts PC sound before it has a runtime. Without a route no
+    /// output is read, and there is no speaker to talk to.
+    #[test]
+    fn it_starts_outside_an_async_runtime_and_answers_from_any() {
+        let (_folder, store) = testing::store();
+        let controller = SonosController::new(ControllerConfig {
+            caller: Caller::Person,
+            store: store.clone(),
+            discovery: Arc::new(StaticDiscovery::default()),
+            clips: None,
+            timeout: Duration::from_secs(1),
+        });
+        let sound = start(Arc::new(controller.unwrap()), store).unwrap();
+        let runtime = runtime::Builder::new_current_thread().build().unwrap();
+        let status = runtime.block_on(async { sound.stop().await.unwrap() });
+        assert_eq!(status.state, PcAudioState::Off);
     }
 }

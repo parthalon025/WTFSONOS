@@ -167,7 +167,7 @@ mod tests {
         let (_folder, store) = store();
         let devices = FakeDevices::default();
         let room = FakeRoom::playing(MUSIC);
-        let speaker = Speaker(room.controller());
+        let speaker = Speaker(room.commands());
         let before = speaker.now(&room.id()).await.unwrap();
         rename_output(&devices, &store, &SPARE.into(), "Boathouse").unwrap();
         forget(&store, |saved| {
@@ -192,7 +192,7 @@ mod tests {
         devices.change(|d| d.refuse_changes = true);
         let room = FakeRoom::playing(MUSIC);
         room.change(|r| r.offline = true);
-        everything(&devices, &Speaker(room.controller()), &store).await.unwrap();
+        everything(&devices, &Speaker(room.commands()), &store).await.unwrap();
         assert_eq!(std::fs::read_dir(store.folder()).map_or(0, Iterator::count), 0);
     }
 
@@ -201,7 +201,7 @@ mod tests {
         let (_folder, store) = store();
         let devices = FakeDevices::default();
         let room = FakeRoom::playing(MUSIC);
-        let speaker = Speaker(room.controller());
+        let speaker = Speaker(room.commands());
         let before = speaker.now(&room.id()).await.unwrap();
         forget(&store, |saved| saved.playback = Some(before)).unwrap();
         rename_output(&devices, &store, &SPARE.into(), "Boathouse").unwrap();

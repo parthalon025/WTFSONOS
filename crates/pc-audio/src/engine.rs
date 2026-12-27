@@ -177,7 +177,7 @@ impl Engine {
             if !outputs.iter().any(|o| o.id == route.output && o.active) {
                 return Err(Error::PcAudio("that output is switched off or unplugged".to_owned()));
             }
-            name = match self.speaker.name(&route.room).await {
+            name = match self.speaker.0.name(&route.room).await {
                 Ok(name) => Some(name).filter(|_| route.rename_output),
                 Err(error) if route.rename_output || error == Error::RoomNotFound => {
                     return Err(error);
@@ -367,13 +367,12 @@ impl Engine {
             restore::forget(&self.store, |saved| saved.playback = Some(now))?;
             self.quietly = false;
         }
-        let address = self.speaker.address(&leader).await?;
+        let address = self.speaker.0.address(&leader).await?;
         let stream = self.streams.open(output, address).await?;
 
         *asked = true;
         self.give_back_at = Some(Instant::now());
-        let (url, title) = (stream.url().to_owned(), Some("PC sound".to_owned()));
-        self.speaker.0.play_url(leader, url, title).await?;
+        self.speaker.0.play_url(leader, stream.url().to_owned()).await?;
         let started = Instant::now();
         self.hold = Hold::No;
         self.session = Some(Session {
@@ -522,5 +521,7 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+mod household_tests;
 #[cfg(test)]
 mod tests;

@@ -285,7 +285,7 @@ fn failed(error: impl std::fmt::Display) -> Error {
 }
 
 /// These read this PC's sound devices and change nothing. Run them by hand:
-/// `cargo test -p wtfsonos-pc-audio -- --ignored`.
+/// `cargo test -p wtfsonos-pc-audio -- --ignored windows::`.
 #[cfg(test)]
 mod tests {
     use std::time::Instant;

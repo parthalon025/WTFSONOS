@@ -124,7 +124,7 @@ async fn start(
 ) -> Pc {
     let shared: Arc<dyn Devices> = Arc::new(devices.clone());
     let engine = Engine::new(
-        Speaker(room.controller()),
+        Speaker(room.commands()),
         shared.clone(),
         Arc::new(streams.clone()),
         store.clone(),
@@ -418,7 +418,7 @@ async fn a_grouped_room_plays_through_the_leader_of_its_group() {
 async fn a_crash_is_cleaned_up_at_the_next_start() {
     let (folder, store) = store();
     let room = FakeRoom::playing(MUSIC);
-    let before = Speaker(room.controller()).now(&room.id()).await.unwrap();
+    let before = Speaker(room.commands()).now(&room.id()).await.unwrap();
     restore::forget(&store, |saved| saved.playback = Some(before)).unwrap();
     room.change(|r| r.uri = OUR_OLD_STREAM.to_owned());
     let pc = run(folder, store, room).await;
