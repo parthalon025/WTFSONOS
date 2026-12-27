@@ -4,7 +4,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import { tauriBackend } from '../src/contract/tauri';
 
-afterEach(clearMocks);
+afterEach(() => {
+  clearMocks();
+  window.history.replaceState(null, '', '/');
+});
 
 test('a command is sent with its name and arguments', async () => {
   const ipc = vi.fn(() => 25);
@@ -32,6 +35,30 @@ test('events reach the handler until it stops listening', async () => {
     expect(handler).toHaveBeenCalledWith('alarms');
   });
   stop();
+});
+
+test('a window listens for itself, so that another one cannot turn its page', () => {
+  window.history.replaceState(null, '', '/index.html?window=flyout');
+  const ipc = vi.fn(() => 1);
+  mockIPC(ipc);
+  tauriBackend.on('navigate', vi.fn());
+  expect(ipc).toHaveBeenCalledWith(
+    'plugin:event|listen',
+    expect.objectContaining({ event: 'navigate', target: { kind: 'AnyLabel', label: 'flyout' } }),
+  );
+});
+
+test('a new window starts on the page it was opened for', () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  const pages = (address: string) => {
+    window.history.replaceState(null, '', address);
+    const handler = vi.fn();
+    tauriBackend.on('navigate', handler);
+    return handler.mock.calls;
+  };
+  expect(pages('/index.html?window=main&page=alarms')).toEqual([['alarms']]);
+  expect(pages('/index.html?window=main')).toEqual([]);
+  expect(pages('/index.html?window=main&page=nonsense')).toEqual([]);
 });
 
 test('art is loaded from the proxy only', () => {

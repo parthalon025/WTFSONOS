@@ -1,20 +1,33 @@
 //! The WTFSONOS program: tray app, MCP server and uninstall clean-up in one executable.
 
+pub mod actions;
 pub mod app;
 mod app_commands;
+pub mod art;
 mod cleanup;
+pub mod desktop;
 mod mcp;
+mod media;
+mod placement;
+pub mod playing;
+mod poller;
 mod speaker_commands;
 mod state;
+mod tray;
+mod window;
 
 use std::process::ExitCode;
 
 pub use state::AppState;
 
+/// Starts the app without opening a window. Windows uses it at sign-in.
+pub const MINIMIZED: &str = "--minimized";
+
 /// What this process was started to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    App,
+    /// The tray app. It opens the flyout, unless it was started with [`MINIMIZED`].
+    App { minimized: bool },
     /// `wtfsonos mcp`: serve MCP over standard input and output.
     Mcp,
     /// `wtfsonos --uninstall-cleanup`: undo every change to Windows. The uninstaller runs it.
@@ -26,7 +39,7 @@ impl Mode {
         match args.next().as_deref() {
             Some("mcp") => Self::Mcp,
             Some("--uninstall-cleanup") => Self::Cleanup,
-            _ => Self::App,
+            argument => Self::App { minimized: argument == Some(MINIMIZED) },
         }
     }
 }
@@ -34,7 +47,7 @@ impl Mode {
 /// Decides the mode before any window or single-instance code runs.
 pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
     let result = match Mode::from_args(args) {
-        Mode::App => app::run(),
+        Mode::App { minimized } => app::run(minimized),
         Mode::Mcp => mcp::run(),
         Mode::Cleanup => cleanup::run(),
     };
@@ -61,9 +74,10 @@ mod tests {
     #[test]
     fn the_first_argument_picks_the_mode() {
         let mode = |args: &[&str]| Mode::from_args(args.iter().map(|a| (*a).to_owned()));
-        assert_eq!(mode(&[]), Mode::App);
+        assert_eq!(mode(&[]), Mode::App { minimized: false });
+        assert_eq!(mode(&["--unknown"]), Mode::App { minimized: false });
         assert_eq!(mode(&["mcp"]), Mode::Mcp);
         assert_eq!(mode(&["--uninstall-cleanup"]), Mode::Cleanup);
-        assert_eq!(mode(&["--minimized", "mcp"]), Mode::App);
+        assert_eq!(mode(&["--minimized", "mcp"]), Mode::App { minimized: true });
     }
 }

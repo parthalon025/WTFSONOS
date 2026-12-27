@@ -29,8 +29,6 @@ tauri = { version = "2.13.1", features = ["tray-icon", "image-ico"] }
 tauri-build = "2.8.1"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
-tauri-plugin-notification = "2.8.1"
-tauri-plugin-positioner = { version = "2.4.0", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2.5.5"
 tempfile = "3.27.0"
 thiserror = "2.0.24"

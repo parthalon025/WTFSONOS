@@ -2,74 +2,12 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+mod support;
 
 use serde_json::{Value, json};
-use tauri::{
-    WebviewWindow, WebviewWindowBuilder,
-    ipc::{CallbackFn, InvokeBody},
-    test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
-    webview::InvokeRequest,
-};
-use wtfsonos_app::{AppState, app};
-use wtfsonos_core::{
-    Caller, ControllerConfig, SonosController, discovery::StaticDiscovery, store::Store,
-};
-use wtfsonos_fake::{FakeHousehold, rooms::*};
-use wtfsonos_mcp::clients::{Clients, UserFolders};
-use wtfsonos_pc_audio::FakePcAudio;
-
-struct TestApp {
-    window: WebviewWindow<MockRuntime>,
-    fake: FakeHousehold,
-    _app: tauri::App<MockRuntime>,
-    _folder: tempfile::TempDir,
-}
-
-async fn start() -> TestApp {
-    let fake = FakeHousehold::start().await;
-    let folder = tempfile::tempdir().unwrap();
-    let store = Store::new(folder.path().join("data"));
-    let controller = SonosController::new(ControllerConfig {
-        caller: Caller::Person,
-        store: store.clone(),
-        discovery: Arc::new(StaticDiscovery(fake.addresses())),
-        clips: None,
-        timeout: Duration::from_secs(2),
-    })
-    .unwrap();
-    let state = AppState {
-        controller: Arc::new(controller),
-        pc_audio: Ok(Arc::new(FakePcAudio::default())),
-        clients: Clients::new(
-            UserFolders {
-                home: folder.path().join("home"),
-                roaming: folder.path().join("roaming"),
-                local: folder.path().join("local"),
-            },
-            PathBuf::from("wtfsonos.exe"),
-        ),
-        store,
-    };
-    let app = app::build(mock_builder(), state).build(mock_context(noop_assets())).unwrap();
-    let window = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
-    TestApp { window, fake, _app: app, _folder: folder }
-}
-
-impl TestApp {
-    fn invoke(&self, command: &str, args: Value) -> Result<Value, Value> {
-        let request = InvokeRequest {
-            cmd: command.to_owned(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: "http://tauri.localhost".parse().unwrap(),
-            body: InvokeBody::Json(args),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_owned(),
-        };
-        get_ipc_response(&self.window, request).map(|body| body.deserialize().unwrap())
-    }
-}
+use support::{invoke_from, start};
+use wtfsonos_core::types::Settings;
+use wtfsonos_fake::{Fault, rooms::*};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_speaker_command_reaches_the_speaker() {
@@ -99,4 +37,117 @@ async fn a_setting_is_saved() {
     let change = json!({ "change": { "setting": "volumeStep", "value": 50 } });
     assert_eq!(app.invoke("change_setting", change).unwrap()["volumeStep"], 10);
     assert_eq!(app.invoke("get_settings", json!({})).unwrap()["volumeStep"], 10);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_reaches_windows_before_it_is_saved() {
+    let app = start().await;
+    app.change("startAtSignIn", json!(true)).unwrap();
+    app.change("mediaKeys", json!(true)).unwrap();
+    let keys = json!([{ "action": "next", "keys": "Ctrl+Alt+Right" }]);
+    app.change("hotkeys", keys.clone()).unwrap();
+    app.change("theme", json!("dark")).unwrap();
+    assert_eq!(app.desktop.take_calls(), ["sign-in true", "media keys true", "hotkeys 1"]);
+
+    app.desktop.taken.lock().unwrap().push("Ctrl+K".to_owned());
+    let error = app.change("hotkeys", json!([{ "action": "next", "keys": "Ctrl+K" }])).unwrap_err();
+    assert_eq!(error["message"], "Another program already uses Ctrl+K.");
+    assert_eq!(app.invoke("get_settings", json!({})).unwrap()["hotkeys"], keys);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_that_cannot_be_saved_is_undone_in_windows() {
+    let app = start().await;
+    app.change("volumeStep", json!(3)).unwrap();
+    // The file cannot be replaced while a folder has the name of the temporary one.
+    std::fs::create_dir(app.store.folder().join("settings.json.new")).unwrap();
+    let error = app.change("startAtSignIn", json!(true)).unwrap_err();
+    assert_eq!(error["kind"], "storage");
+    assert_eq!(app.desktop.take_calls(), ["sign-in true", "sign-in false"]);
+    assert!(!app.store.read::<Settings>().unwrap().start_at_sign_in);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_window_may_only_do_its_own_work() {
+    let app = start().await;
+    let room = app.fake.room(WORKSHOP);
+    let bond = json!({ "left": room, "right": app.fake.room(BOATHOUSE) });
+    for (command, args) in [
+        ("create_stereo_pair", bond),
+        ("change_setting", json!({ "change": { "setting": "mediaKeys", "value": true } })),
+        ("quit_app", json!({})),
+        ("list_mcp_clients", json!({})),
+    ] {
+        let refused = invoke_from(&app.mini, command, args).unwrap_err();
+        assert!(refused.as_str().unwrap().contains("not allowed"), "{command}: {refused}");
+    }
+    assert_eq!(app.desktop.take_calls(), [""; 0]);
+    assert_eq!(app.fake.commands(), []);
+
+    let volume = json!({ "room": room, "level": 7 });
+    assert_eq!(invoke_from(&app.mini, "set_room_volume", volume), Ok(json!(7)));
+    // No window may use Tauri's own commands for windows, files or paths.
+    for command in ["plugin:window|create", "plugin:webview|create_webview_window"] {
+        assert!(app.invoke(command, json!({})).is_err(), "{command}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pc_sound_answers_the_interface() {
+    let app = start().await;
+    let events = app.events("settings-changed");
+    assert_eq!(app.invoke("list_audio_outputs", json!({})).unwrap()[1]["id"], "fake-2");
+    let room = app.fake.room(WORKSHOP);
+    let route = json!({ "output": "fake-2", "room": room, "renameOutput": false });
+    let status = app.invoke("set_pc_audio_route", json!({ "route": route })).unwrap();
+    assert_eq!(status, json!({ "route": route, "state": { "kind": "waiting" } }));
+    events.next(|_| true);
+    let status = app.invoke("send_pc_sound", json!({ "room": room })).unwrap();
+    assert_eq!(status["state"], json!({ "kind": "streaming", "room": room }));
+    let status = app.invoke("stop_pc_sound", json!({})).unwrap();
+    assert_eq!(app.invoke("get_pc_audio", json!({})).unwrap(), status);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_our_own_pages_open_in_the_browser() {
+    let app = start().await;
+    for page in ["connectionSecurityHelp", "sonosWebApp", "projectPage", "reportProblem"] {
+        assert_eq!(app.invoke("open_external_page", json!({ "page": page })), Ok(Value::Null));
+    }
+    let opened = app.desktop.take_calls();
+    assert!(opened.iter().all(|call| call.starts_with("open https://")), "{opened:?}");
+    assert!(app.invoke("open_external_page", json!({ "page": "https://example.com" })).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_report_can_be_shared() {
+    let app = start().await;
+    app.fake.break_room(GREENHOUSE, Fault::Offline).await;
+    let found = app.invoke("get_diagnostics", json!({})).unwrap();
+    let check = |name: &str| {
+        let checks = found["checks"].as_array().unwrap();
+        checks.iter().find(|c| c["name"] == name).unwrap().clone()
+    };
+    assert_eq!(check("Speakers found")["detail"], "6 rooms");
+    assert_eq!(check("Every room answers")["passed"], false);
+    assert_eq!(check("Every room answers")["detail"], "No answer from Greenhouse");
+    assert_eq!(check("Saved data")["passed"], true);
+
+    let report = found["report"].as_str().unwrap();
+    assert!(report.contains("No answer from 1 room"), "{report}");
+    let state = app.fake.state();
+    for player in &state.players {
+        for private in [&player.name, &player.id, &player.address.to_string()] {
+            assert!(!report.contains(private.as_str()), "{private} in {report}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switched_off_upnp_is_a_check_of_its_own() {
+    let app = start().await;
+    app.fake.break_all(&Fault::UpnpOff).await;
+    let found = app.invoke("get_diagnostics", json!({})).unwrap();
+    let upnp = &found["checks"][1];
+    assert_eq!((&upnp["name"], &upnp["passed"]), (&json!("UPnP"), &json!(false)));
 }

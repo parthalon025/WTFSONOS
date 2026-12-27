@@ -1,28 +1,42 @@
-use tauri::{AppHandle, Runtime};
+use std::sync::Arc;
+
+use tauri::{AppHandle, Manager, Runtime};
 use wtfsonos_core::{
-    Error, Result,
+    Result,
     types::{AudioOutput, PcAudioRoute, PcAudioStatus, RoomId},
 };
+use wtfsonos_pc_audio::LocalPcAudio;
 
-pub async fn list_audio_outputs<R: Runtime>(_: &AppHandle<R>) -> Result<Vec<AudioOutput>> {
-    Err(Error::NotImplemented("list_audio_outputs"))
+use crate::{AppState, speaker_commands::tell_settings};
+
+fn sound<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<dyn LocalPcAudio>> {
+    app.state::<AppState>().pc_audio.clone()
 }
 
-pub async fn get_pc_audio<R: Runtime>(_: &AppHandle<R>) -> Result<PcAudioStatus> {
-    Err(Error::NotImplemented("get_pc_audio"))
+pub async fn list_audio_outputs<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<AudioOutput>> {
+    sound(app)?.outputs().await
+}
+
+pub async fn get_pc_audio<R: Runtime>(app: &AppHandle<R>) -> Result<PcAudioStatus> {
+    sound(app)?.status().await
 }
 
 pub async fn set_pc_audio_route<R: Runtime>(
-    _: &AppHandle<R>,
-    _route: Option<PcAudioRoute>,
+    app: &AppHandle<R>,
+    route: Option<PcAudioRoute>,
 ) -> Result<PcAudioStatus> {
-    Err(Error::NotImplemented("set_pc_audio_route"))
+    let status = sound(app)?.set_route(route).await?;
+    // The route is saved with the settings.
+    tell_settings(app, &app.state::<AppState>().store);
+    Ok(status)
 }
 
-pub async fn send_pc_sound<R: Runtime>(_: &AppHandle<R>, _room: RoomId) -> Result<PcAudioStatus> {
-    Err(Error::NotImplemented("send_pc_sound"))
+pub async fn send_pc_sound<R: Runtime>(app: &AppHandle<R>, room: RoomId) -> Result<PcAudioStatus> {
+    let sound = sound(app)?;
+    app.state::<AppState>().poller.during(sound.send_now(room)).await
 }
 
-pub async fn stop_pc_sound<R: Runtime>(_: &AppHandle<R>) -> Result<PcAudioStatus> {
-    Err(Error::NotImplemented("stop_pc_sound"))
+pub async fn stop_pc_sound<R: Runtime>(app: &AppHandle<R>) -> Result<PcAudioStatus> {
+    let sound = sound(app)?;
+    app.state::<AppState>().poller.during(sound.stop()).await
 }

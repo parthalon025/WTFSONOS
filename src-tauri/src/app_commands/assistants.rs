@@ -1,26 +1,39 @@
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime, async_runtime};
 use wtfsonos_core::{
     Error, Result,
     types::{McpClient, McpClientChange, McpClientId},
 };
+use wtfsonos_mcp::clients::Clients;
 
-pub async fn list_mcp_clients<R: Runtime>(_: &AppHandle<R>) -> Result<Vec<McpClient>> {
-    Err(Error::NotImplemented("list_mcp_clients"))
+use crate::AppState;
+
+pub async fn list_mcp_clients<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<McpClient>> {
+    with_clients(app, |clients| clients.list()).await
 }
 
 pub async fn preview_mcp_client_change<R: Runtime>(
-    _: &AppHandle<R>,
-    _client: McpClientId,
-    _connect: bool,
+    app: &AppHandle<R>,
+    client: McpClientId,
+    connect: bool,
 ) -> Result<McpClientChange> {
-    Err(Error::NotImplemented("preview_mcp_client_change"))
+    with_clients(app, move |clients| clients.preview(client, connect)).await
 }
 
 pub async fn apply_mcp_client_change<R: Runtime>(
-    _: &AppHandle<R>,
-    _client: McpClientId,
-    _connect: bool,
-    _fingerprint: String,
+    app: &AppHandle<R>,
+    client: McpClientId,
+    connect: bool,
+    fingerprint: String,
 ) -> Result<McpClient> {
-    Err(Error::NotImplemented("apply_mcp_client_change"))
+    with_clients(app, move |clients| clients.apply(client, connect, &fingerprint)).await
+}
+
+/// Reads and writes files, so it runs where waiting is allowed.
+async fn with_clients<R: Runtime, T: Send + 'static>(
+    app: &AppHandle<R>,
+    work: impl FnOnce(&Clients) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let clients = app.state::<AppState>().clients.clone();
+    let done = async_runtime::spawn_blocking(move || work(&clients)).await;
+    done.map_err(|e| Error::System(e.to_string()))?
 }
