@@ -61,7 +61,6 @@ pub async fn capture_preset(
     room: RoomId,
     name: String,
 ) -> Result<PresetContents> {
-    let name = items::name(&name)?.to_owned();
     let topology = c.household.refresh().await?;
     let group = topology.group_of(&room)?;
     let mut rooms = Vec::new();
@@ -71,7 +70,8 @@ pub async fn capture_preset(
         rooms.push(PresetRoom { room: zone.id.clone(), volume, sound });
     }
     let item = playing(c, &group.coordinator().id).await?;
-    Ok(PresetContents { name, rooms, item })
+    // A draft may have no name yet: `save_preset` asks for one.
+    Ok(PresetContents { name: name.trim().to_owned(), rooms, item })
 }
 
 fn check(mut preset: PresetContents) -> Result<PresetContents> {
@@ -146,6 +146,11 @@ pub async fn apply_preset(c: &SonosController, id: PresetId) -> Result<()> {
         Some(item) => Some((items::resolve(c, &item.id, Some(&lead)).await?, item.shuffle)),
         None => None,
     };
+    let old_lead = &topology.group_of(&lead)?.coordinator().id;
+    if !present.iter().any(|r| r.room == *old_lead) {
+        // The lead follows a room outside the preset, whose music must go on without it.
+        control::groups::detach(c, &lead).await?;
+    }
     let others = present.iter().skip(1).map(|r| r.room.clone()).collect();
     control::groups::set_group_members(c, lead.clone(), others).await?;
     for room in &present {

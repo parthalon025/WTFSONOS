@@ -88,7 +88,7 @@ async fn pc_sound_changes_reach_every_window() {
     // The listener starts in the background.
     tokio::time::sleep(Duration::from_millis(200)).await;
     let room = app.fake.room(WORKSHOP);
-    app.invoke("send_pc_sound", json!({ "room": room })).unwrap();
+    app.invoke("send_pc_sound", json!({ "room": room, "onlyThisRoom": false })).unwrap();
     assert_eq!(sound.next(|_| true)["state"], json!({ "kind": "streaming", "room": room }));
 }
 
@@ -121,6 +121,17 @@ async fn hotkeys_act_on_the_default_room_and_its_group() {
         }),
         Some(1)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_fails_says_so_in_the_flyout() {
+    let app = start().await;
+    app.fake.break_all(&Fault::UpnpOff).await;
+    let failures = app.events("action-failed");
+    wtfsonos_app::actions::start(app.handle(), HotkeyAction::PlayPause);
+    let report = failures.next(|_| true);
+    assert_eq!(report["kind"], "upnpDisabled");
+    assert!(report["nextStep"].as_str().unwrap().contains("turn on UPnP"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

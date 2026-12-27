@@ -41,6 +41,7 @@
       "../THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt"
     },
     "windows": {
+      "allowDowngrades": false,
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
         "installMode": "currentUser",

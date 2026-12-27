@@ -143,9 +143,10 @@ async fn sent_by_this_pc(c: &SonosController, room: &RoomId, rest: &str) -> bool
     if host.parse::<std::net::SocketAddr>().is_err() {
         return false;
     }
-    let Ok(PcAudioRestore { playback: Some(before), .. }) = c.store.read() else { return false };
+    let Ok(PcAudioRestore { rooms: taken, .. }) = c.store.read() else { return false };
     let Ok(topology) = c.household.topology().await else { return false };
-    topology.group_of(room).is_ok_and(|g| g.rooms.iter().any(|r| r.id == before.room))
+    let took = |id: &RoomId| taken.iter().any(|t| t.before.room == *id || t.heard_in.contains(id));
+    topology.group_of(room).is_ok_and(|g| g.rooms.iter().any(|r| took(&r.id)))
 }
 
 /// What the TV sends, from `HTAudioIn`: the codec in the low 16 bits, then the channel counts

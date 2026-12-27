@@ -11,12 +11,13 @@ use wtfsonos_mcp::clients::{Clients, UserFolders};
 
 pub use crate::app_commands::restore_windows_settings;
 use crate::{
-    AppState, MINIMIZED, app_commands, art, desktop::WindowsDesktop, poller, speaker_commands,
+    AppState, MINIMIZED, app_commands, art, desktop::WindowsDesktop, log, poller, speaker_commands,
     state, window,
 };
 
 pub fn run(minimized: bool) -> Result<()> {
     let store = Store::new(Store::default_folder()?);
+    log::to_file(store.folder());
     let autostart = tauri_plugin_autostart::Builder::new()
         // The installer's template removes the startup entry by this name.
         .app_name("WTFSONOS")

@@ -1,4 +1,6 @@
 // Now playing: the track, its controls, the sleep timer and the source.
+import { useState } from 'react';
+
 import { Button, IconButton, Select, Slider, Switch } from '../components/controls';
 import { Art, GroupVolume, PlayButton, usePosition } from '../components/playback';
 import type { Group, RepeatMode, Room, SourceChoice, System } from '../contract';
@@ -90,23 +92,37 @@ function Transport({ group, name }: { group: Group; name: string }) {
 function SleepTimer({ group }: { group: Group }) {
   const { run, say } = useApp();
   const left = group.playback.sleepTimerSeconds;
+  // Only the button sets it: the arrow keys pass every choice on the way to the one that is meant.
+  const [chosen, setChosen] = useState('30');
+  const set = (minutes: number | null) =>
+    void run('set_sleep_timer', { room: group.coordinator, minutes }).then((done) => {
+      if (done) say(minutes === null ? 'Sleep timer off.' : `Stops in ${minutes} minutes.`);
+    });
   return (
-    <Select
-      label={left === null ? 'Sleep timer' : `Sleep timer: ${duration(left)} left`}
-      value={left === null ? 'off' : 'set'}
-      options={[
-        ['off', 'Off'],
-        ...(left === null ? [] : [['set', 'On'] as const]),
-        ...SLEEP_MINUTES.map((minutes) => [String(minutes), `${minutes} minutes`] as const),
-      ]}
-      onChange={(value) => {
-        if (value === 'set') return;
-        const minutes = value === 'off' ? null : Number(value);
-        void run('set_sleep_timer', { room: group.coordinator, minutes }).then((done) => {
-          if (done) say(minutes === null ? 'Sleep timer off.' : `Stops in ${minutes} minutes.`);
-        });
-      }}
-    />
+    <div className="row end">
+      <Select
+        label={left === null ? 'Sleep timer' : `Sleep timer: ${duration(left)} left`}
+        value={chosen}
+        options={SLEEP_MINUTES.map((minutes) => [String(minutes), `${minutes} minutes`] as const)}
+        onChange={setChosen}
+      />
+      <Button
+        onClick={() => {
+          set(Number(chosen));
+        }}
+      >
+        {left === null ? 'Start timer' : 'Restart timer'}
+      </Button>
+      {left !== null && (
+        <Button
+          onClick={() => {
+            set(null);
+          }}
+        >
+          Turn off timer
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -117,12 +133,15 @@ function Sources({ group, system }: { group: Group; system: System }) {
   const members = system.rooms.filter((room) => group.members.includes(room.id));
   const tv = members.find((room) => room.capabilities.tv);
   const lineIns = system.rooms.filter((room) => room.capabilities.lineIn);
-  if (!tv && lineIns.length === 0) return null;
+  // After radio, the queue is the way back even in a home without a TV or a line-in.
+  if (!tv && lineIns.length === 0 && source.kind === 'queue') return null;
   const switchTo = (room: Room | string, choice: SourceChoice) =>
     void run('switch_source', { room: typeof room === 'string' ? room : room.id, source: choice });
   return (
-    <div className="setting">
-      <span className="label">Source</span>
+    <div className="setting" role="group" aria-label="Source">
+      <span className="label" aria-hidden="true">
+        Source
+      </span>
       <div className="row">
         <Button
           aria-pressed={source.kind === 'queue'}
@@ -159,7 +178,7 @@ function Sources({ group, system }: { group: Group; system: System }) {
 }
 
 export function Playing({ system }: { system: System }) {
-  const { group, run, say, show } = useApp();
+  const { group, run, show } = useApp();
   if (!group) return null;
   const name = groupName(group, system.rooms);
   const { track, source, actions, crossfade } = group.playback;
@@ -207,24 +226,13 @@ export function Playing({ system }: { system: System }) {
       <SleepTimer group={group} />
       <Sources group={group} system={system} />
       <div className="row">
-        {track && (
-          <Button
-            onClick={() =>
-              void run('add_playing_to_favorites', { room: group.coordinator }).then((done) => {
-                if (done) say('Added to favorites.');
-              })
-            }
-          >
-            Add to favorites
-          </Button>
-        )}
         <Button
           icon="queue"
           onClick={() => {
             show('queue');
           }}
         >
-          Queue
+          Show queue
         </Button>
         <Button
           icon="sound"
@@ -232,7 +240,7 @@ export function Playing({ system }: { system: System }) {
             show('sound');
           }}
         >
-          Sound
+          Sound settings
         </Button>
       </div>
     </div>

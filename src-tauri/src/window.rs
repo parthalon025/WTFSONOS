@@ -10,8 +10,8 @@ use std::{
 };
 
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, async_runtime,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Url,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, async_runtime,
     webview::{NewWindowResponse, PageLoadEvent},
 };
 use tokio::time::sleep;
@@ -61,12 +61,18 @@ pub fn label(window: AppWindow) -> &'static str {
     }
 }
 
-fn size(window: AppWindow) -> (f64, f64) {
-    match window {
+/// In logical pixels. The window grows with the text, so that as much fits in as before.
+fn size(window: AppWindow, text_scale: f64) -> (f64, f64) {
+    let (width, height) = match window {
         AppWindow::Flyout => (400.0, 640.0),
         AppWindow::Main => (1100.0, 760.0),
         AppWindow::Mini => (360.0, 156.0),
-    }
+    };
+    (width * text_scale, height * text_scale)
+}
+
+fn text_scale<R: Runtime>(app: &AppHandle<R>) -> f64 {
+    app.state::<AppState>().desktop.text_scale()
 }
 
 fn failed(error: impl std::fmt::Display) -> Error {
@@ -149,7 +155,8 @@ pub fn create<R: Runtime>(
     if let Some(page) = page.and_then(|p| serde_json::to_value(p).ok()) {
         address.push_str(&format!("&page={}", page.as_str().unwrap_or_default()));
     }
-    let (width, height) = size(window);
+    let text_scale = text_scale(app);
+    let (width, height) = size(window, text_scale);
     let waiting = AtomicBool::new(show);
     let builder = WebviewWindowBuilder::new(app, name, WebviewUrl::App(address.into()))
         .title("WTFSONOS")
@@ -169,7 +176,9 @@ pub fn create<R: Runtime>(
             }
         });
     let builder = match window {
-        AppWindow::Main => builder.min_inner_size(420.0, 480.0).center(),
+        // On a small or strongly scaled screen it would otherwise be larger than the screen, with
+        // its title bar out of reach.
+        AppWindow::Main => builder.min_inner_size(420.0, 480.0).prevent_overflow().center(),
         AppWindow::Flyout | AppWindow::Mini => builder
             .decorations(false)
             .resizable(false)
@@ -179,6 +188,7 @@ pub fn create<R: Runtime>(
             .always_on_top(true),
     };
     let made = builder.build().map_err(failed)?;
+    made.set_zoom(text_scale).map_err(failed)?;
     if window == AppWindow::Mini {
         // Once only: afterwards it stays where the person put it.
         place(&made, window)?;
@@ -187,6 +197,13 @@ pub fn create<R: Runtime>(
 }
 
 fn present<R: Runtime>(window: &WebviewWindow<R>, kind: AppWindow) -> Result<()> {
+    // The person may have changed the text size since it was open.
+    let text_scale = text_scale(window.app_handle());
+    window.set_zoom(text_scale).map_err(failed)?;
+    if kind == AppWindow::Mini {
+        let (width, height) = size(kind, text_scale);
+        window.set_size(LogicalSize::new(width, height)).map_err(failed)?;
+    }
     if kind == AppWindow::Flyout {
         place(window, kind)?;
     } else if window.is_minimized().map_err(failed)? {
@@ -225,7 +242,7 @@ fn place<R: Runtime>(window: &WebviewWindow<R>, kind: AppWindow) -> Result<()> {
     let icon = icon.filter(|_| with_icon.is_some());
     let icon = icon.unwrap_or(Area::new(screen.right - 1.0, screen.bottom - 1.0, 1.0, 1.0));
     let scale = monitor.scale_factor();
-    let (width, height) = size(kind);
+    let (width, height) = size(kind, text_scale(window.app_handle()));
     let area = beside(&icon, &screen, &work, (width * scale, height * scale), GAP * scale);
 
     let position = PhysicalPosition::new(area.left, area.top);
@@ -302,6 +319,13 @@ fn in_front<R: Runtime>(window: &Window<R>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_grow_with_the_text() {
+        assert_eq!(size(AppWindow::Flyout, 1.0), (400.0, 640.0));
+        assert_eq!(size(AppWindow::Flyout, 2.25), (900.0, 1440.0));
+        assert_eq!(size(AppWindow::Mini, 1.5), (540.0, 234.0));
+    }
 
     #[test]
     fn a_window_stays_on_the_apps_own_page() {

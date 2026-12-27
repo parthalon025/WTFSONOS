@@ -2,7 +2,7 @@
 import type { CommandName } from '../backend';
 import type { Clock, Item, LibraryCategory, MusicService, PlayMode } from '../bindings';
 import * as data from './data';
-import { type Handlers, type MockHousehold, fail, move, notFound, page } from './state';
+import { type Handlers, type MockHousehold, checkName, fail, move, notFound, page } from './state';
 
 type Names = Extract<
   CommandName,
@@ -132,7 +132,8 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
     return enqueue(room, tracksOf(entry), mode);
   };
 
-  const newPlaylist = (title: string, items: Item[]): Item => {
+  const newPlaylist = (name: string, items: Item[]): Item => {
+    const title = checkName(name);
     const created = data.item(h.newId('SQ:'), 'playlist', title, { container: true });
     playlists = [...playlists, created];
     contents.set(created.id, items);
@@ -199,7 +200,8 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
       move(playlist(id), from, 1, to > from ? to + 1 : to);
       return h.contentChanged('playlists');
     },
-    rename_playlist: ({ playlist: id, title }) => {
+    rename_playlist: ({ playlist: id, title: name }) => {
+      const title = checkName(name);
       playlist(id);
       playlists = playlists.map((entry) => (entry.id === id ? { ...entry, title } : entry));
       return h.contentChanged('playlists');
@@ -272,7 +274,7 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
 
     inspect_share_link: ({ url }) => {
       const service = linkService(url);
-      return { service, kind: 'album', linked: service === 'spotify' };
+      return { service, kind: 'album', offered: service === 'spotify' };
     },
     play_share_link: ({ room, url, mode }) => {
       if (linkService(url) !== 'spotify') {
@@ -333,7 +335,7 @@ export function libraryCommands(h: MockHousehold): Handlers<Names> {
       item: null,
     }),
     save_preset: ({ id, preset }) => {
-      const saved = { ...preset, id: id ?? h.newId('preset-') };
+      const saved = { ...preset, name: checkName(preset.name), id: id ?? h.newId('preset-') };
       presets = [...presets.filter((entry) => entry.id !== saved.id), saved];
       h.contentChanged('presets');
       return saved;

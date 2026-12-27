@@ -57,7 +57,8 @@ pub async fn remove_speaker(c: &SonosController, address: String) -> Result<()> 
 
 /// Reads every room and group of `topology` at once.
 async fn read_system(c: &SonosController, topology: &Topology) -> Result<System> {
-    let settings = c.store.read::<Settings>()?;
+    // Damaged settings must not hide the rooms. `get_settings` and the diagnostics report them.
+    let settings = c.store.read::<Settings>().unwrap_or_default();
     let reads = topology.rooms().map(|zone| read_room(c, zone, &settings)).collect();
     let mut rooms = join_all(reads).await;
     // A fixed order, so that only real changes make one reading differ from the next.

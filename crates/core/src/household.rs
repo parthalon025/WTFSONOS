@@ -120,7 +120,30 @@ impl Household {
         action: &str,
         args: Args<'_>,
     ) -> Result<SoapResponse> {
-        let args = self.check_assistant(action, args)?;
+        let args = self.check_assistant(action, args, false)?;
+        self.send(to, service, action, args).await
+    }
+
+    /// Like `call`, for writing back a level that was read from the speaker itself. A person set it,
+    /// so the assistant's cap must not lower it. Never pass a level that a caller named.
+    pub(crate) async fn put_back(
+        &self,
+        to: To<'_>,
+        service: Service,
+        action: &str,
+        args: Args<'_>,
+    ) -> Result<SoapResponse> {
+        let args = self.check_assistant(action, args, true)?;
+        self.send(to, service, action, args).await
+    }
+
+    async fn send(
+        &self,
+        to: To<'_>,
+        service: Service,
+        action: &str,
+        args: Vec<(&str, Cow<'_, str>)>,
+    ) -> Result<SoapResponse> {
         let args: Vec<(&str, &str)> = args.iter().map(|(n, v)| (*n, v.as_ref())).collect();
         let send = |address| self.soap.call(address, service, action, &args);
 
@@ -211,7 +234,7 @@ impl Household {
                 let answer = soap.call(address, service, action, &[]).await;
                 answer
                     .map_err(|e| e.explain(service, action))
-                    .and_then(|r| Topology::parse(r.text("ZoneGroupState")?))
+                    .and_then(|r| Topology::parse(r.text("ZoneGroupState")?)?.on_this_network())
             });
         }
         let mut failure = Error::NoSpeakers;
@@ -231,6 +254,7 @@ impl Household {
         &self,
         action: &str,
         args: Args<'a>,
+        was_set_before: bool,
     ) -> Result<Vec<(&'a str, Cow<'a, str>)>> {
         let borrowed = args.iter().map(|&(n, v)| (n, Cow::Borrowed(v)));
         if self.caller == Caller::Person {
@@ -243,7 +267,14 @@ impl Household {
             "AddBondedZones" | "RemoveBondedZones" | "AddHTSatellite" | "RemoveHTSatellite" => {
                 return refuse("bond or separate speakers");
             }
-            "SetZoneAttributes" | "SetLEDState" | "SetButtonLockState"
+            "SetZoneAttributes"
+            | "SetLEDState"
+            | "SetButtonLockState"
+            | "SetAudioInputAttributes"
+            | "SetLineInLevel"
+            | "SetAutoplayRoomUUID"
+            | "SetAutoplayLinkedZones"
+            | "SetUseAutoplayVolume"
                 if !limits()?.allow_room_setup =>
             {
                 return refuse("change room setup");
@@ -267,6 +298,9 @@ impl Household {
             "SetAutoplayVolume" | "CreateAlarm" | "UpdateAlarm" => "Volume",
             _ => return Ok(borrowed.collect()),
         };
+        if was_set_before {
+            return Ok(borrowed.collect());
+        }
         let cap = limits()?.volume_cap;
         borrowed
             .map(|(name, value)| {

@@ -32,7 +32,7 @@ enum Request {
     Outputs,
     Status,
     SetRoute(Option<PcAudioRoute>),
-    SendNow(RoomId),
+    SendNow { room: RoomId, only_this_room: bool },
     Stop,
 }
 
@@ -63,7 +63,9 @@ async fn answer(mut pipe: NamedPipeServer, pc_audio: Arc<dyn PcAudio>) {
         Ok(Request::Outputs) => to_line(&pc_audio.outputs().await),
         Ok(Request::Status) => to_line(&pc_audio.status().await),
         Ok(Request::SetRoute(route)) => to_line(&pc_audio.set_route(route).await),
-        Ok(Request::SendNow(room)) => to_line(&pc_audio.send_now(room).await),
+        Ok(Request::SendNow { room, only_this_room }) => {
+            to_line(&pc_audio.send_now(room, only_this_room).await)
+        }
         Ok(Request::Stop) => to_line(&pc_audio.stop().await),
         // From another version of the program, after an update.
         Err(_) => to_line(&Err::<(), _>(restart_needed())),
@@ -121,8 +123,8 @@ impl PcAudio for AppPcAudio {
     async fn set_route(&self, route: Option<PcAudioRoute>) -> Result<PcAudioStatus> {
         self.ask(Request::SetRoute(route)).await
     }
-    async fn send_now(&self, room: RoomId) -> Result<PcAudioStatus> {
-        self.ask(Request::SendNow(room)).await
+    async fn send_now(&self, room: RoomId, only_this_room: bool) -> Result<PcAudioStatus> {
+        self.ask(Request::SendNow { room, only_this_room }).await
     }
     async fn stop(&self) -> Result<PcAudioStatus> {
         self.ask(Request::Stop).await
@@ -152,6 +154,7 @@ fn from_report(report: ErrorReport) -> Error {
         Error::UpnpDisabled,
         Error::TransitionUnavailable,
         Error::UnsupportedFormat,
+        Error::Announcing,
         Error::NewerData,
         Error::AppNotRunning,
     ];
@@ -205,7 +208,8 @@ mod tests {
         async fn set_route(&self, route: Option<PcAudioRoute>) -> Result<PcAudioStatus> {
             Ok(PcAudioStatus { route, state: PcAudioState::Waiting })
         }
-        async fn send_now(&self, room: RoomId) -> Result<PcAudioStatus> {
+        async fn send_now(&self, room: RoomId, only: bool) -> Result<PcAudioStatus> {
+            assert!(only);
             Ok(PcAudioStatus { route: None, state: PcAudioState::Streaming { room } })
         }
         async fn stop(&self) -> Result<PcAudioStatus> {
@@ -229,11 +233,16 @@ mod tests {
             sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(client.outputs().await.unwrap()[0].name, "Digital Output");
-        let route = PcAudioRoute { output: "one".into(), room: "A".into(), rename_output: true };
+        let route = PcAudioRoute {
+            output: "one".into(),
+            room: "A".into(),
+            rename_output: true,
+            only_this_room: true,
+        };
         let status = client.set_route(Some(route.clone())).await.unwrap();
         assert_eq!((status.route, status.state), (Some(route), PcAudioState::Waiting));
         assert_eq!(client.set_route(None).await.unwrap().route, None);
-        let status = client.send_now("B".into()).await.unwrap();
+        let status = client.send_now("B".into(), true).await.unwrap();
         assert_eq!(status.state, PcAudioState::Streaming { room: "B".into() });
         assert_eq!(client.stop().await.unwrap(), PcAudioStatus::default());
 

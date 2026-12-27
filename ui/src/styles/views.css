@@ -236,6 +236,22 @@ h3.titles > button:hover .title,
   list-style: decimal;
 }
 
+/* Names of any length, chosen by people. */
+.choices > li {
+  max-width: 100%;
+}
+
+.choices .button {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+
+.bullets {
+  padding-left: var(--space-6);
+  list-style: disc;
+}
+
 .progress {
   width: 100%;
   height: var(--track);
@@ -386,4 +402,20 @@ dialog {
 
 dialog::backdrop {
   background: var(--color-scrim);
+}
+
+/* High contrast draws transparent borders, which would underline every tab. */
+@media (forced-colors: active) {
+  .tabs button {
+    border-bottom-color: Canvas;
+  }
+
+  .tabs button[aria-current] {
+    border-bottom-color: Highlight;
+  }
+
+  /* It draws no shadows either. The text keeps its colours, so that all of it stays readable. */
+  .list > li[aria-current] {
+    border-left: var(--stroke-mark) solid Highlight;
+  }
 }

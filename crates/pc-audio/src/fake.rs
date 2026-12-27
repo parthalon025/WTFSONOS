@@ -52,7 +52,7 @@ impl PcAudio for FakePcAudio {
         }))
     }
 
-    async fn send_now(&self, room: RoomId) -> Result<PcAudioStatus> {
+    async fn send_now(&self, room: RoomId, _: bool) -> Result<PcAudioStatus> {
         Ok(self.change(|s| s.state = PcAudioState::Streaming { room }))
     }
 

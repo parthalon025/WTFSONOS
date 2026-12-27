@@ -433,8 +433,15 @@ async fn playlists_and_alarms_are_managed() {
     let reorder = json!({"action": "reorder", "playlist_id": id, "from": 2, "to": 1});
     s.ok("manage_playlists", reorder).await;
     assert!(s.sent()[0].contains("TrackList=1 NewPositionList=0"));
-    s.ok("manage_playlists", json!({"action": "add_favorite", "item_id": id})).await;
-    s.fails("manage_playlists", json!({"action": "add_favorite"})).await;
+    s.ok("manage_playlists", json!({"action": "rename", "playlist_id": id, "title": "Late"})).await;
+    let track = json!({"type": "playlist_track", "id": id, "position": 2});
+    s.ok("delete_saved_item", track).await;
+    let opened = json!({"source": "playlists", "container_id": id});
+    assert_eq!(s.ok("browse_music", opened).await["total"], 1);
+    assert_eq!(
+        s.ok("browse_music", json!({"source": "playlists"})).await["items"][1]["title"],
+        "Late"
+    );
     s.ok("delete_saved_item", json!({"type": "playlist", "id": id})).await;
     s.ok("delete_saved_item", json!({"type": "favorite", "id": "FV:2/1"})).await;
 
@@ -613,4 +620,97 @@ async fn a_client_of_the_newest_protocol_needs_no_handshake() {
     let answer = client.call_tool(CallToolRequestParams::new("list_system"));
     let answer = timeout(Duration::from_secs(30), answer).await.unwrap().unwrap();
     assert_eq!(answer.structured_content.unwrap()["rooms"].as_array().unwrap().len(), 6);
+}
+
+#[tokio::test]
+async fn stations_are_saved_only_where_web_addresses_may_play() {
+    let s = setup().await;
+    let station =
+        json!({"action": "add_station", "title": "Harbour", "url": "https://radio.example.com/a"});
+    let error = s.fails("manage_playlists", station.clone()).await;
+    assert!(error.contains("not allowed to play web addresses"), "{error}");
+    s.assert_nothing_sent();
+
+    s.settings(|x| x.assistant.allow_play_url = true);
+    s.ok("manage_playlists", station).await;
+    let stations = s.ok("browse_music", json!({"source": "radio", "query": "harbour"})).await;
+    let id = stations["items"][0]["id"].clone();
+    let inside = json!({"action": "add_station", "title": "x", "url": "http://127.0.0.1/a"});
+    s.fails("manage_playlists", inside).await;
+    s.ok("delete_saved_item", json!({"type": "radio_station", "id": id})).await;
+    s.ok("manage_playlists", json!({"action": "reindex_library"})).await;
+}
+
+#[tokio::test]
+async fn presets_and_saved_groups_are_made_and_deleted() {
+    let s = setup().await;
+    s.fake.state().group(&[CINEMA, WORKSHOP]);
+    let save = json!({"action": "save", "target": WORKSHOP, "name": "Film", "only_group": true});
+    s.ok("presets", save).await;
+    s.ok("presets", json!({"action": "save", "target": BOATHOUSE, "name": "Morning"})).await;
+    s.fails("presets", json!({"action": "save", "target": BOATHOUSE})).await;
+    let saved = s.store.read::<Presets>().unwrap().presets;
+    let sounds: Vec<_> = saved.iter().map(|p| p.contents.rooms[0].sound.is_empty()).collect();
+    assert_eq!(sounds, [true, false]);
+    assert_eq!(saved[0].contents.rooms.len(), 2);
+
+    s.ok("delete_saved_item", json!({"type": "preset", "id": saved[0].id})).await;
+    let left = s.ok("presets", json!({"action": "list"})).await;
+    assert_eq!(left["presets"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_group_is_levelled_and_a_room_held() {
+    let s = setup().await;
+    s.fake.state().group(&[CINEMA, WORKSHOP]);
+    let level = json!({"target": CINEMA, "scope": "level_group", "level": 90});
+    let answer = s.ok("set_volume", level).await;
+    assert_eq!((&answer["volume"], &answer["capped"]), (&json!(60), &json!(true)));
+    assert_eq!((s.volume(CINEMA), s.volume(WORKSHOP)), (60, 60));
+
+    s.ok("set_volume", json!({"target": WORKSHOP, "level": 25, "hold": true})).await;
+    s.ok("set_volume", json!({"target": CINEMA, "scope": "group", "level": 10})).await;
+    assert_eq!(s.volume(WORKSHOP), 25);
+    s.ok("set_volume", json!({"target": WORKSHOP, "hold": false})).await;
+    assert!(s.store.read::<Settings>().unwrap().volume_locks.is_empty());
+    s.fails("set_volume", json!({"target": CINEMA, "scope": "group", "hold": true})).await;
+    s.fails("set_volume", json!({"target": CINEMA, "scope": "level_group"})).await;
+}
+
+#[tokio::test]
+async fn links_from_music_services_play_and_history_is_listed() {
+    let s = setup().await;
+    let link = "https://open.spotify.com/album/1DFix";
+    s.ok("play_item", json!({"target": WORKSHOP, "link": link})).await;
+    assert_eq!(s.fake.state().primary(WORKSHOP).transport.state, "PLAYING");
+    let error =
+        s.fails("play_item", json!({"target": WORKSHOP, "link": "http://127.0.0.1/a"})).await;
+    assert!(error.contains("Paste the full link"), "{error}");
+    s.fails("play_item", json!({"target": WORKSHOP})).await;
+    let played = s.ok("browse_music", json!({"source": "history"})).await;
+    assert_eq!(played["total"], 0);
+}
+
+#[tokio::test]
+async fn line_in_and_autoplay_need_the_users_leave() {
+    let s = setup().await;
+    let change = json!({
+        "room": WORKSHOP, "line_in_name": "Turntable", "line_in_level": 5,
+        "autoplay": {"source": "line_in", "room": WORKSHOP, "volume": 90},
+    });
+    s.fails("configure_room", change.clone()).await;
+    s.assert_nothing_sent();
+    s.settings(|x| x.assistant.allow_room_setup = true);
+    s.ok("configure_room", change).await;
+    let sent = s.sent().join("\n");
+    assert!(sent.contains("DesiredName=Turntable"), "{sent}");
+    assert!(sent.contains("SetAutoplayVolume") && sent.contains("Volume=60"), "{sent}");
+}
+
+#[tokio::test]
+async fn pc_sound_names_every_room_that_plays_it() {
+    let s = setup().await;
+    s.fake.state().group(&[CINEMA, WORKSHOP]);
+    let started = s.ok("pc_audio", json!({"action": "start", "target": WORKSHOP})).await;
+    assert_eq!(started["heardIn"], json!(["Cinema", "Workshop"]));
 }

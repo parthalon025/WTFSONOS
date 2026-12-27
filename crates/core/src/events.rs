@@ -21,6 +21,8 @@ events! {
     CONTENT_CHANGED = "content-changed": ContentChange;
     SETTINGS_CHANGED = "settings-changed": Settings;
     PC_AUDIO_CHANGED = "pc-audio-changed": PcAudioStatus;
+    /// A hotkey, a media key or the tray menu could not do what it was asked.
+    ACTION_FAILED = "action-failed": ErrorReport;
     /// The tray menu asked for a page.
     NAVIGATE = "navigate": AppPage;
 }

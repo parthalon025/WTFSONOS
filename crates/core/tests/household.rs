@@ -291,7 +291,7 @@ async fn an_assistant_cannot_exceed_the_volume_cap() {
     assert_eq!(s.fake.state().primary(WORKSHOP).volume, 10);
     // When the cap cannot be read, nothing is sent.
     std::fs::write(s.store.folder().join("settings.json"), "damaged").unwrap();
-    assert!(matches!(set("5").await, Err(Error::Storage(_))));
+    assert!(matches!(set("5").await, Err(Error::DamagedData(_))));
     assert_eq!(s.fake.state().primary(WORKSHOP).volume, 10);
 }
 
@@ -299,7 +299,7 @@ async fn an_assistant_cannot_exceed_the_volume_cap() {
 async fn an_assistant_cannot_reach_around_the_cap_or_change_the_setup() {
     let s = setup(Caller::Assistant).await;
     let room = s.room(WORKSHOP);
-    let blocked: [(Service, &str, Args<'_>); 7] = [
+    let blocked: [(Service, &str, Args<'_>); 9] = [
         (
             Service::RenderingControl,
             "SetRelativeVolume",
@@ -315,6 +315,8 @@ async fn an_assistant_cannot_reach_around_the_cap_or_change_the_setup() {
         (Service::DeviceProperties, "AddBondedZones", &[("ChannelMapSet", "")]),
         (Service::DeviceProperties, "RemoveHTSatellite", &[("SatRoomUUID", "")]),
         (Service::DeviceProperties, "SetLEDState", &[("DesiredLEDState", "Off")]),
+        (Service::DeviceProperties, "SetAutoplayRoomUUID", &[("RoomUUID", ""), ("Source", "TV")]),
+        (Service::AudioIn, "SetLineInLevel", &[("DesiredLeftLineInLevel", "12")]),
     ];
     for (service, action, args) in blocked {
         let result = s.household.call(To::Room(&room), service, action, args).await;

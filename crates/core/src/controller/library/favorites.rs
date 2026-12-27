@@ -31,7 +31,9 @@ fn row(object: &DidlObject) -> Item {
     }
 }
 
-/// Not yet confirmed on real speakers. A favorite that is already there is not added twice.
+/// Not yet confirmed on real speakers, so neither the interface nor the assistants offer it: see
+/// "Waiting for a test on real speakers" in docs/ARCHITECTURE.md. A favorite that is already there
+/// is not added twice.
 async fn create(c: &SonosController, what: Playable) -> Result<()> {
     let listed = items::browse_all(c, LIST).await?;
     if listed.iter().any(|o| o.resource.as_ref().is_some_and(|r| r.uri == what.uri)) {

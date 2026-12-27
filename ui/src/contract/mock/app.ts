@@ -1,6 +1,6 @@
 // The commands about this PC and this app.
 import type { CommandName } from '../backend';
-import type { McpClient, PcAudioStatus } from '../bindings';
+import type { McpClient, McpServer, PcAudioStatus } from '../bindings';
 import { type Handlers, type MockHousehold, fail, notFound } from './state';
 
 type Names = Extract<
@@ -21,16 +21,28 @@ type Names = Extract<
   | 'get_app_info'
   | 'get_diagnostics'
   | 'open_external_page'
+  | 'repair_saved_data'
 >;
 
 export function appCommands(h: MockHousehold): Handlers<Names> {
   let pcAudio: PcAudioStatus = { route: null, state: { kind: 'off' } };
-  let clients: McpClient[] = [
-    { id: 'claudeCode', name: 'Claude Code', installed: true, connected: false },
-    { id: 'claudeDesktop', name: 'Claude Desktop', installed: true, connected: true },
-    { id: 'cursor', name: 'Cursor', installed: false, connected: false },
-    { id: 'vsCode', name: 'Visual Studio Code', installed: true, connected: false },
+  const client = (id: McpClient['id'], name: string, more: Partial<McpClient> = {}): McpClient => ({
+    id,
+    name,
+    installed: true,
+    connected: false,
+    sonosConnected: false,
+    sonosByFile: true,
+    ...more,
+  });
+  let clients = [
+    client('claudeCode', 'Claude Code'),
+    client('claudeDesktop', 'Claude Desktop', { connected: true, sonosByFile: false }),
+    client('cursor', 'Cursor', { installed: false }),
+    client('vsCode', 'VS Code'),
   ];
+  const fingerprint = (id: string, server: McpServer, connect: boolean) =>
+    `${id}-${server}-${String(connect)}`;
 
   const setPcAudio = (status: PcAudioStatus) => {
     pcAudio = status;
@@ -55,7 +67,8 @@ export function appCommands(h: MockHousehold): Handlers<Names> {
       h.settings = { ...h.settings, pcAudioRoute: route };
       return setPcAudio({ route, state: { kind: route ? 'waiting' : 'off' } });
     },
-    send_pc_sound: ({ room }) => {
+    send_pc_sound: ({ room, onlyThisRoom }) => {
+      if (onlyThisRoom) h.leave(room);
       h.playStream(room, { kind: 'pcAudio' }, 'This PC');
       h.changed();
       return setPcAudio({ ...pcAudio, state: { kind: 'streaming', room } });
@@ -63,28 +76,26 @@ export function appCommands(h: MockHousehold): Handlers<Names> {
     stop_pc_sound: () => setPcAudio({ ...pcAudio, state: { kind: pcAudio.route ? 'waiting' : 'off' } }),
 
     list_mcp_clients: () => [...clients],
-    preview_mcp_client_change: ({ client, connect }) => {
-      const without = '{\n  "mcpServers": {}\n}\n';
-      const entry = '"wtfsonos": { "command": "wtfsonos.exe", "args": ["mcp"] }';
-      const added = `{\n  "mcpServers": {\n    ${entry}\n  }\n}\n`;
+    preview_mcp_client_change: ({ client, server, connect }) => {
+      const text =
+        server === 'sonos'
+          ? '"sonos": { "type": "http", "url": "https://mcp.ws.sonos.com/mcp" }'
+          : '"wtfsonos": { "command": "wtfsonos.exe", "args": ["mcp"] }';
+      const entries = [{ place: 'mcpServers', added: connect, text }];
       return {
         client,
+        server,
         connect,
-        files: [
-          {
-            path: `C:\\Users\\you\\${client}.json`,
-            before: connect ? without : added,
-            after: connect ? added : without,
-          },
-        ],
-        fingerprint: `${client}-${String(connect)}`,
+        files: [{ path: `C:\\Users\\you\\${client}.json`, newFile: false, entries }],
+        fingerprint: fingerprint(client, server, connect),
       };
     },
-    apply_mcp_client_change: ({ client, connect, fingerprint }) => {
-      if (fingerprint !== `${client}-${String(connect)}`) {
+    apply_mcp_client_change: ({ client, server, connect, fingerprint: seen }) => {
+      if (seen !== fingerprint(client, server, connect)) {
         fail('listChanged', 'The file changed since the preview.', 'Look at the preview again.');
       }
-      clients = clients.map((entry) => (entry.id === client ? { ...entry, connected: connect } : entry));
+      const change = server === 'sonos' ? { sonosConnected: connect } : { connected: connect };
+      clients = clients.map((entry) => (entry.id === client ? { ...entry, ...change } : entry));
       return clients.find((entry) => entry.id === client) ?? notFound();
     },
 
@@ -99,7 +110,10 @@ export function appCommands(h: MockHousehold): Handlers<Names> {
         { name: 'UPnP', passed: true, detail: 'On' },
       ],
       report: 'WTFSONOS 0.1.0\nRooms: 6\nUPnP: on',
+      log: ['WARN the hotkey Next: The speaker did not answer.'],
+      repairable: false,
     }),
+    repair_saved_data: () => null,
     open_external_page: () => null,
   };
 }

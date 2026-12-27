@@ -23,6 +23,8 @@ contract! {
         pub hotkeys: Vec<Hotkey>,
         pub pc_audio_route: Option<PcAudioRoute>,
         pub assistant: AssistantSettings,
+        /// The three steps of the first start were finished or skipped.
+        pub welcomed: bool,
     }
 
     #[derive(Copy, Eq, Default)]
@@ -74,6 +76,7 @@ contract! {
         MediaKeys(bool),
         Hotkeys(Vec<Hotkey>),
         Assistant(AssistantSettings),
+        Welcomed(bool),
     }
 }
 
@@ -100,6 +103,7 @@ impl Default for Settings {
             hotkeys: Vec::new(),
             pc_audio_route: None,
             assistant: AssistantSettings::default(),
+            welcomed: false,
         }
     }
 }
@@ -117,6 +121,7 @@ impl Settings {
             SettingChange::StartAtSignIn(v) => self.start_at_sign_in = v,
             SettingChange::MediaKeys(v) => self.media_keys = v,
             SettingChange::Hotkeys(v) => self.hotkeys = v,
+            SettingChange::Welcomed(v) => self.welcomed = v,
             SettingChange::Assistant(v) => {
                 self.assistant = AssistantSettings { volume_cap: v.volume_cap.min(100), ..v };
             }

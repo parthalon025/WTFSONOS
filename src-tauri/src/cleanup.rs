@@ -4,17 +4,24 @@
 
 use std::{
     path::{Path, PathBuf},
+    process::ExitCode,
     time::Duration,
 };
 
 use windows_registry::{CURRENT_USER, Key};
-use wtfsonos_core::{APP_ID, Caller, Error, Result, store::Store};
+use wtfsonos_core::{
+    APP_ID, Caller, Error, Result,
+    store::{PcAudioRestore, Store},
+};
 use wtfsonos_mcp::clients::{Clients, UserFolders};
 
-use crate::{block_on, state};
+use crate::{block_on, log, state};
 
 /// `productName` in `tauri.conf.json`: the autostart plugin names the startup entry after it.
 const PRODUCT: &str = "WTFSONOS";
+const SOUND: &str = "PC sound";
+const ASSISTANTS: &str = "AI assistants";
+const STARTUP: &str = "start at sign-in";
 /// A speaker that is off must not hold up the uninstall.
 const AUDIO_LIMIT: Duration = Duration::from_secs(45);
 
@@ -56,6 +63,16 @@ trait Files {
 /// The Windows outputs and the speaker that PC sound changed.
 trait Audio {
     async fn restore(&self) -> Result<()>;
+    /// What is still changed, and how a person can put it right.
+    fn left_over(&self) -> Vec<String>;
+}
+
+/// A step that failed.
+struct Failure {
+    step: &'static str,
+    error: Error,
+    /// What a person can do about it. Empty when nothing visible is left.
+    by_hand: Vec<String>,
 }
 
 /// The program being removed.
@@ -85,21 +102,37 @@ fn lower(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-pub fn run() -> Result<()> {
+/// Prints what is left to do by hand, which the uninstaller shows. Fails when there is anything.
+pub fn run() -> ExitCode {
+    let failures = match clean_this_pc() {
+        Ok(failures) => failures,
+        Err(error) => {
+            println!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for Failure { step, error, .. } in &failures {
+        tracing::warn!("clean-up of {step} failed: {error}");
+    }
+    let by_hand: Vec<_> = failures.iter().flat_map(|failure| &failure.by_hand).collect();
+    for line in &by_hand {
+        println!("{line}");
+    }
+    if by_hand.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+fn clean_this_pc() -> Result<Vec<Failure>> {
     let program = std::env::current_exe().map_err(|e| Error::System(e.to_string()))?;
     let folders = UserFolders::of_this_user()?;
     let installed = Installed { program: program.clone(), local_data: folders.local.clone() };
     let clients = Clients::new(folders, program);
-    let sound = PcSound(Store::new(Store::default_folder()?));
+    let store = Store::new(Store::default_folder()?);
+    // Not to standard error: the uninstaller would show it to the person.
+    log::to_file(store.folder());
+    let sound = PcSound(store);
     let registry = WindowsRegistry(CURRENT_USER);
 
-    let failures =
-        block_on(async { Ok(clean(&registry, &clients, &sound, &installed, AUDIO_LIMIT).await) })?;
-    // The uninstaller shows what is printed here in its details.
-    for (step, error) in &failures {
-        eprintln!("Clean-up of {step} failed: {error}");
-    }
-    failures.into_iter().next().map_or(Ok(()), |(_, error)| Err(error))
+    block_on(async { Ok(clean(&registry, &clients, &sound, &installed, AUDIO_LIMIT).await) })
 }
 
 /// Runs every step, whatever the others do, and returns the ones that failed.
@@ -109,21 +142,35 @@ async fn clean(
     audio: &impl Audio,
     installed: &Installed,
     audio_limit: Duration,
-) -> Vec<(&'static str, Error)> {
+) -> Vec<Failure> {
     // First, while the data it needs is certainly still there.
     let sound = tokio::time::timeout(audio_limit, audio.restore())
         .await
         .unwrap_or(Err(Error::TimedOut(audio_limit)));
     [
-        ("PC sound", sound),
-        ("AI assistants", files.remove_assistant_entries()),
-        ("start at sign-in", remove_startup_entry(registry, installed)),
+        (SOUND, sound),
+        (ASSISTANTS, files.remove_assistant_entries()),
+        (STARTUP, remove_startup_entry(registry, installed)),
         ("notifications", remove_notification_keys(registry)),
         ("the tray icon", remove_tray_icon(registry, installed)),
         ("the program name", remove_program_name(registry, installed)),
     ]
     .into_iter()
-    .filter_map(|(step, result)| result.err().map(|error| (step, error)))
+    .filter_map(|(step, result)| {
+        let error = result.err()?;
+        let by_hand = match step {
+            SOUND => audio.left_over(),
+            ASSISTANTS => vec![format!(
+                "An AI assistant may still list WTFSONOS. Remove the entry \"wtfsonos\" from its \
+                 settings file. {error}"
+            )],
+            STARTUP => {
+                vec!["WTFSONOS is still a startup app. Switch it off in Task Manager.".to_owned()]
+            }
+            _ => Vec::new(),
+        };
+        Some(Failure { step, error, by_hand })
+    })
     .collect()
 }
 
@@ -185,6 +232,39 @@ impl Audio for PcSound {
     async fn restore(&self) -> Result<()> {
         let controller = state::controller(Caller::Person, self.0.clone())?;
         wtfsonos_pc_audio::restore_everything(controller, self.0.clone()).await
+    }
+
+    fn left_over(&self) -> Vec<String> {
+        // What is restored is no longer saved.
+        let saved = match self.0.read::<PcAudioRestore>() {
+            Ok(saved) => saved,
+            Err(error) => {
+                return vec![format!(
+                    "Check the names of your sound outputs in Windows Settings, System, Sound. {error}"
+                )];
+            }
+        };
+        let mut lines = Vec::new();
+        if let Some(renamed) = saved.renamed_output {
+            lines.push(format!(
+                "A sound output still has the name of a room. Its own name is \"{}\". Change it in \
+                 Windows Settings, System, Sound.",
+                renamed.original_name
+            ));
+        }
+        if saved.previous_default_output.is_some() {
+            lines.push(
+                "Choose your usual sound output in Windows Settings, System, Sound.".to_owned(),
+            );
+        }
+        if !saved.rooms.is_empty() {
+            lines.push(
+                "A speaker that played PC sound did not answer. If it stays silent, choose \
+                 something to play on it in the Sonos app."
+                    .to_owned(),
+            );
+        }
+        lines
     }
 }
 
@@ -251,6 +331,8 @@ mod tests {
         cell::{Cell, RefCell},
         collections::BTreeMap,
     };
+
+    use wtfsonos_core::store::RenamedOutput;
 
     use super::*;
 
@@ -330,6 +412,9 @@ mod tests {
             self.restored.set(true);
             Ok(())
         }
+        fn left_over(&self) -> Vec<String> {
+            vec!["the output".to_owned()]
+        }
     }
 
     /// Everything Windows and the app leave behind, next to entries of other programs.
@@ -372,7 +457,7 @@ mod tests {
         let (registry, kept) = used_registry();
         let (files, audio) = (FakeFiles::default(), FakeAudio::default());
         let failures = clean(&registry, &files, &audio, &installed(), AUDIO_LIMIT).await;
-        assert_eq!(failures, []);
+        assert!(failures.is_empty());
         assert_eq!(registry.all(), kept);
         assert!(files.removed.get() && audio.restored.get());
     }
@@ -381,7 +466,7 @@ mod tests {
     async fn a_second_run_and_an_unused_install_change_nothing() {
         let registry = FakeRegistry::default();
         let (files, audio) = (FakeFiles::default(), FakeAudio::default());
-        assert_eq!(clean(&registry, &files, &audio, &installed(), AUDIO_LIMIT).await, []);
+        assert!(clean(&registry, &files, &audio, &installed(), AUDIO_LIMIT).await.is_empty());
         assert_eq!(registry.all(), Vec::<String>::new());
     }
 
@@ -392,10 +477,33 @@ mod tests {
         let audio = FakeAudio { hangs: true, ..FakeAudio::default() };
         let limit = Duration::from_millis(20);
         let failures = clean(&registry, &files, &audio, &installed(), limit).await;
-        let steps: Vec<&str> = failures.iter().map(|(step, _)| *step).collect();
+        let steps: Vec<&str> = failures.iter().map(|failure| failure.step).collect();
         assert_eq!(steps, ["PC sound", "AI assistants"]);
-        assert_eq!(failures[0].1, Error::TimedOut(limit));
+        assert_eq!(failures[0].error, Error::TimedOut(limit));
+        assert_eq!(failures[0].by_hand, ["the output"]);
+        assert!(failures[1].by_hand[0].contains("a config is damaged"));
         assert_eq!(registry.all(), kept);
+    }
+
+    #[test]
+    fn what_pc_sound_left_is_said_with_the_way_to_put_it_right() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let sound = PcSound(store.clone());
+        assert_eq!(sound.left_over(), Vec::<String>::new());
+        store
+            .update::<PcAudioRestore>(|saved| {
+                saved.renamed_output = Some(RenamedOutput {
+                    output: "one".into(),
+                    original_name: "Digital Output".to_owned(),
+                });
+                saved.previous_default_output = Some("two".into());
+                Ok(())
+            })
+            .unwrap();
+        let lines = sound.left_over();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("Its own name is \"Digital Output\""), "{lines:?}");
     }
 
     #[test]

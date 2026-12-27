@@ -12,7 +12,7 @@ use wtfsonos_core::{
 
 use crate::stream::{Content, Server, wav};
 
-const CLIP_PATH: &str = "/wtfsonos/clip/";
+pub(crate) const CLIP_PATH: &str = "/wtfsonos/clip/";
 /// About a minute of speech.
 const LONGEST_TEXT: usize = 1_000;
 

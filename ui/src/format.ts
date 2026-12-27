@@ -1,5 +1,15 @@
 // Pure helpers that turn contract values into words.
-import type { Group, ItemKind, MusicService, Recurrence, Room, Settings, Source, System } from './contract';
+import type {
+  Group,
+  Item,
+  ItemKind,
+  MusicService,
+  Recurrence,
+  Room,
+  Settings,
+  Source,
+  System,
+} from './contract';
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -113,3 +123,17 @@ export const KIND_NAMES: Record<ItemKind, string> = {
   folder: 'Folder',
   other: 'Item',
 };
+
+/**
+ * A key for each row that stays with its item when the list is reordered. Ids name a place in the
+ * list, and the same track can be there twice.
+ */
+export function rowKeys(items: Item[]): string[] {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const what = JSON.stringify([item.title, item.subtitle, item.album, item.durationSeconds]);
+    const count = seen.get(what) ?? 0;
+    seen.set(what, count + 1);
+    return `${what}/${count}`;
+  });
+}

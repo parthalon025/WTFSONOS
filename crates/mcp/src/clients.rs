@@ -1,8 +1,9 @@
-//! Adds WTFSONOS to the configuration of AI clients, and removes it. Only entries that start our own
-//! program are ever changed.
+//! Adds WTFSONOS or Sonos 27mcp to the configuration of AI clients, and removes them. Only entries
+//! that start our own program, or that name the Sonos server, are ever changed.
 //!
 //! The files are edited in place, so their comments, order and layout stay. Before a file is
-//! changed, a copy goes to the app's data folder, which uninstall removes.
+//! changed, a copy goes to the app's data folder. The copies can hold keys of other servers, so
+//! uninstall deletes them whatever the user keeps.
 
 use std::{
     fs, io,
@@ -18,11 +19,11 @@ use jsonc_parser::{
 };
 use wtfsonos_core::{
     APP_ID, Error, Result,
-    types::{FileChange, McpClient, McpClientChange, McpClientId},
+    types::{EntryChange, FileChange, McpClient, McpClientChange, McpClientId, McpServer},
 };
 
-/// What our entry is called.
-const ENTRY: &str = "wtfsonos";
+/// The official Sonos server. This app only writes it down: it never calls it.
+pub const SONOS_URL: &str = "https://mcp.ws.sonos.com/mcp";
 /// Copies kept of each file.
 const BACKUPS: usize = 5;
 
@@ -69,6 +70,14 @@ struct Target {
     add: bool,
 }
 
+/// The change to one file. The whole text stays in here: it can hold keys of other servers.
+struct Plan {
+    path: PathBuf,
+    before: Option<String>,
+    after: String,
+    entries: Vec<EntryChange>,
+}
+
 struct Found {
     installed: bool,
     targets: Vec<Target>,
@@ -83,66 +92,107 @@ impl Clients {
         Ok(ALL.iter().map(|&client| self.state(client)).collect())
     }
 
-    /// Every file that would change, with its contents before and after. Writes nothing.
-    pub fn preview(&self, client: McpClientId, connect: bool) -> Result<McpClientChange> {
+    /// Every file that would change, and the entries it gets or loses. Writes nothing.
+    pub fn preview(
+        &self,
+        client: McpClientId,
+        server: McpServer,
+        connect: bool,
+    ) -> Result<McpClientChange> {
+        let plans = self.plans(client, server, connect)?;
+        let fingerprint = fingerprint_of(client, server, connect, &plans);
+        let files = plans
+            .into_iter()
+            .map(|plan| FileChange {
+                path: plan.path.display().to_string(),
+                new_file: plan.before.is_none(),
+                entries: plan.entries,
+            })
+            .collect();
+        Ok(McpClientChange { client, server, connect, files, fingerprint })
+    }
+
+    fn plans(&self, client: McpClientId, server: McpServer, connect: bool) -> Result<Vec<Plan>> {
+        if server == McpServer::Sonos && !by_file(client) {
+            let message = format!("{} adds this server in your account.", name(client));
+            return Err(Error::InvalidInput(message));
+        }
         let found = self.find(client);
         if connect && !found.installed {
             let message = format!("{} was not found on this PC.", name(client));
             return Err(Error::InvalidInput(message));
         }
-        let mut files = Vec::new();
+        let mut plans = Vec::new();
         for target in &found.targets {
-            files.extend(self.plan(client, target, connect)?);
+            plans.extend(self.plan(client, server, target, connect)?);
         }
-        let fingerprint = fingerprint_of(client, connect, &files);
-        Ok(McpClientChange { client, connect, files, fingerprint })
+        Ok(plans)
     }
 
     /// Makes the previewed change. Refuses when a file changed since `fingerprint` was made.
     pub fn apply(
         &self,
         client: McpClientId,
+        server: McpServer,
         connect: bool,
         fingerprint: &str,
     ) -> Result<McpClient> {
-        let change = self.preview(client, connect)?;
-        if change.fingerprint != fingerprint {
+        let plans = self.plans(client, server, connect)?;
+        if fingerprint_of(client, server, connect, &plans) != fingerprint {
             let message = "The settings file changed since the preview. Preview it again.";
             return Err(Error::InvalidInput(message.to_owned()));
         }
-        for file in &change.files {
-            self.write(client, file)?;
+        for plan in &plans {
+            self.write(client, plan)?;
+            if server == McpServer::Sonos {
+                self.remember_sonos(&plan.path, connect).map_err(|e| failed(&plan.path, &e))?;
+            }
         }
         Ok(self.state(client))
     }
 
-    /// Removes WTFSONOS from every client, for uninstall. A file that fails does not stop the rest.
+    /// Removes what WTFSONOS added to every client, for uninstall: its own server, and Sonos 27mcp
+    /// where this app wrote it. A file that fails does not stop the rest. When all is undone, the
+    /// copies of the files go too.
     pub fn disconnect_all(&self) -> Result<()> {
         let mut outcome = Ok(());
         for client in ALL {
             for target in self.find(client).targets {
-                let removed = match self.plan(client, &target, false) {
-                    Ok(Some(file)) => self.write(client, &file),
-                    Ok(None) => Ok(()),
-                    Err(error) => Err(error),
-                };
-                outcome = outcome.and(removed).and(self.delete_if_ours(&target.path));
+                for server in [McpServer::Wtfsonos, McpServer::Sonos] {
+                    if server == McpServer::Sonos && !self.sonos_mark(&target.path).is_file() {
+                        continue;
+                    }
+                    let removed = match self.plan(client, server, &target, false) {
+                        Ok(Some(plan)) => self.write(client, &plan),
+                        Ok(None) => Ok(()),
+                        Err(error) => Err(error),
+                    };
+                    outcome = outcome.and(removed);
+                }
+                outcome = outcome.and(self.delete_if_ours(&target.path));
             }
         }
-        outcome
+        outcome?;
+        match fs::remove_dir_all(self.backups()) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(&self.backups(), &e)),
+            _ => Ok(()),
+        }
     }
 
     fn state(&self, client: McpClientId) -> McpClient {
         let found = self.find(client);
         // A file that cannot be read says nothing, and must not hide the other clients.
-        let connected = found.targets.iter().any(|target| {
-            read(&target.path).ok().flatten().is_some_and(|text| self.is_connected(client, &text))
-        });
+        let texts: Vec<_> =
+            found.targets.iter().filter_map(|target| read(&target.path).ok().flatten()).collect();
+        let uses = |server| texts.iter().any(|text| self.is_connected(client, server, text));
+        let connected = uses(McpServer::Wtfsonos);
         McpClient {
             id: client,
             name: name(client).to_owned(),
             installed: found.installed || connected,
             connected,
+            sonos_connected: uses(McpServer::Sonos),
+            sonos_by_file: by_file(client),
         }
     }
 
@@ -235,90 +285,131 @@ impl Clients {
     fn plan(
         &self,
         client: McpClientId,
+        server: McpServer,
         target: &Target,
         connect: bool,
-    ) -> Result<Option<FileChange>> {
+    ) -> Result<Option<Plan>> {
         if connect && !target.add {
             return Ok(None);
         }
         let before = read(&target.path)?;
+        let mut entries = Vec::new();
         let after = match (&before, connect) {
             (text, true) => {
-                self.added(client, &target.path, text.as_deref().unwrap_or_default())?
+                let text = text.as_deref().unwrap_or_default();
+                self.added(client, server, &target.path, text, &mut entries)?
             }
-            (Some(text), false) => self.removed(client, &target.path, text)?,
+            (Some(text), false) => {
+                self.removed(client, server, &target.path, text, &mut entries)?
+            }
             (None, false) => return Ok(None),
         };
-        Ok((before.as_deref() != Some(after.as_str())).then(|| FileChange {
-            path: target.path.display().to_string(),
-            before,
-            after,
-        }))
+        let changes = before.as_deref() != Some(after.as_str());
+        Ok(changes.then(|| Plan { path: target.path.clone(), before, after, entries }))
     }
 
-    /// `text` with our entry in it.
-    fn added(&self, client: McpClientId, path: &Path, text: &str) -> Result<String> {
-        if self.is_connected(client, text) {
+    /// `text` with the server's entry in it.
+    fn added(
+        &self,
+        client: McpClientId,
+        server: McpServer,
+        path: &Path,
+        text: &str,
+        entries: &mut Vec<EntryChange>,
+    ) -> Result<String> {
+        if self.is_connected(client, server, text) {
             return Ok(text.to_owned());
         }
         let (mark, document) = parse(path, text)?;
         let unexpected = || unreadable(path);
         let root = document.object_value_or_create().ok_or_else(unexpected)?;
         let servers = root.object_value_or_create(key(client)).ok_or_else(unexpected)?;
-        if let Some(entry) = servers.get(ENTRY) {
-            if !self.is_ours(&entry) {
+        let called = entry_name(server);
+        if let Some(entry) = servers.get(called) {
+            if !self.is_for(server, &entry) {
                 return Err(Error::InvalidInput(format!(
-                    "{} already has an entry called {ENTRY} that starts another program. Remove or \
-                     rename it first.",
+                    "{} already has an entry called {called} for something else. Remove or rename \
+                     it first.",
                     path.display()
                 )));
             }
+            entries.push(changed(key(client), false, &entry));
             entry.remove();
         }
-        servers.append(ENTRY, self.entry(client));
+        let entry = servers.append(called, self.entry(client, server));
+        entries.push(changed(key(client), true, &entry));
         Ok(format!("{mark}{document}"))
     }
 
-    /// `text` without any entry that starts our program.
-    fn removed(&self, client: McpClientId, path: &Path, text: &str) -> Result<String> {
-        // A file that never names our program is left alone, even a damaged one.
-        let file = self.program.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if !text.to_lowercase().contains(&file.to_lowercase()) {
+    /// `text` without any entry for the server.
+    fn removed(
+        &self,
+        client: McpClientId,
+        server: McpServer,
+        path: &Path,
+        text: &str,
+        entries: &mut Vec<EntryChange>,
+    ) -> Result<String> {
+        // A file that never names the server is left alone, even a damaged one.
+        let named = match server {
+            McpServer::Wtfsonos => {
+                self.program.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+            }
+            McpServer::Sonos => SONOS_URL.trim_start_matches("https://"),
+        };
+        if !text.to_lowercase().contains(&named.to_lowercase()) {
             return Ok(text.to_owned());
         }
         let (mark, document) = parse(path, text)?;
         let Some(root) = document.object_value() else { return Ok(text.to_owned()) };
-        let mut removed = false;
         if let Some(servers) = root.object_value(key(client))
-            && self.remove_ours(&servers)
+            && self.remove_entries(server, &servers, key(client), entries)
+            && servers.properties().is_empty()
+            && let Some(property) = root.get(key(client))
         {
-            removed = true;
-            if servers.properties().is_empty()
-                && let Some(property) = root.get(key(client))
-            {
-                property.remove();
-            }
+            property.remove();
         }
         // Claude Code also keeps servers that belong to one project.
         if client == McpClientId::ClaudeCode
+            && server == McpServer::Wtfsonos
             && let Some(projects) = root.object_value("projects")
         {
             for project in projects.properties() {
                 let servers = object_of(&project).and_then(|p| p.object_value(key(client)));
                 if let Some(servers) = servers {
-                    removed |= self.remove_ours(&servers);
+                    let whose = property_name(&project);
+                    let place = format!("projects, {whose}, {}", key(client));
+                    self.remove_entries(server, &servers, &place, entries);
                 }
             }
         }
-        Ok(if removed { format!("{mark}{document}") } else { text.to_owned() })
+        Ok(if entries.is_empty() { text.to_owned() } else { format!("{mark}{document}") })
     }
 
-    fn remove_ours(&self, servers: &CstObject) -> bool {
-        let ours: Vec<_> =
-            servers.properties().into_iter().filter(|entry| self.is_ours(entry)).collect();
-        let any = !ours.is_empty();
-        ours.into_iter().for_each(CstObjectProp::remove);
-        any
+    /// Returns whether there was one.
+    fn remove_entries(
+        &self,
+        server: McpServer,
+        servers: &CstObject,
+        place: &str,
+        entries: &mut Vec<EntryChange>,
+    ) -> bool {
+        let known = entries.len();
+        for entry in servers.properties().into_iter().filter(|e| self.is_for(server, e)) {
+            entries.push(changed(place, false, &entry));
+            entry.remove();
+        }
+        entries.len() > known
+    }
+
+    fn is_for(&self, server: McpServer, entry: &CstObjectProp) -> bool {
+        match server {
+            McpServer::Wtfsonos => self.is_ours(entry),
+            McpServer::Sonos => {
+                let url = object_of(entry).and_then(|entry| text_of(&entry.get("url")?));
+                url.is_some_and(|url| url.trim_end_matches('/').eq_ignore_ascii_case(SONOS_URL))
+            }
+        }
     }
 
     fn is_ours(&self, entry: &CstObjectProp) -> bool {
@@ -327,9 +418,12 @@ impl Clients {
         command.is_some_and(|command| comparable(&command) == program)
     }
 
-    /// True when some entry starts our program as an MCP server.
-    fn is_connected(&self, client: McpClientId, text: &str) -> bool {
+    /// True when some entry makes the client use the server.
+    fn is_connected(&self, client: McpClientId, server: McpServer, text: &str) -> bool {
         let serves = |entry: &CstObjectProp| {
+            if server == McpServer::Sonos {
+                return true;
+            }
             let args = object_of(entry).and_then(|e| e.array_value("args"));
             args.is_some_and(|args| {
                 let args = args.elements();
@@ -342,18 +436,26 @@ impl Clients {
             .ok()
             .and_then(|document| document.object_value()?.object_value(key(client)))
             .is_some_and(|servers| {
-                servers.properties().iter().any(|e| self.is_ours(e) && serves(e))
+                servers.properties().iter().any(|e| self.is_for(server, e) && serves(e))
             })
     }
 
-    fn entry(&self, client: McpClientId) -> CstInputValue {
+    fn entry(&self, client: McpClientId, server: McpServer) -> CstInputValue {
         use CstInputValue as V;
+        let typed = matches!(client, McpClientId::ClaudeCode | McpClientId::VsCode);
+        if server == McpServer::Sonos {
+            let mut fields = vec![("url".to_owned(), V::String(SONOS_URL.to_owned()))];
+            if typed {
+                fields.insert(0, ("type".to_owned(), V::String("http".to_owned())));
+            }
+            return V::Object(fields);
+        }
         let program = V::String(self.program.to_string_lossy().into_owned());
         let mut fields = vec![
             ("command".to_owned(), program),
             ("args".to_owned(), V::Array(vec![V::String("mcp".to_owned())])),
         ];
-        if matches!(client, McpClientId::ClaudeCode | McpClientId::VsCode) {
+        if typed {
             fields.insert(0, ("type".to_owned(), V::String("stdio".to_owned())));
         }
         V::Object(fields)
@@ -366,17 +468,39 @@ impl Clients {
 
     /// Marks a file that did not exist before we wrote it.
     fn created_mark(&self, path: &Path) -> PathBuf {
-        let path = comparable(&path.to_string_lossy());
-        self.backups().join(format!("{:016x}.created", hash([path.as_bytes()])))
+        self.mark(path, "created")
     }
 
-    fn write(&self, client: McpClientId, change: &FileChange) -> Result<()> {
-        let path = Path::new(&change.path);
+    /// Marks a file to which this app added Sonos 27mcp. Uninstall leaves everybody else's entry.
+    fn sonos_mark(&self, path: &Path) -> PathBuf {
+        self.mark(path, "sonos")
+    }
+
+    fn mark(&self, path: &Path, what: &str) -> PathBuf {
+        let path = comparable(&path.to_string_lossy());
+        self.backups().join(format!("{:016x}.{what}", hash([path.as_bytes()])))
+    }
+
+    fn remember_sonos(&self, path: &Path, added: bool) -> io::Result<()> {
+        let mark = self.sonos_mark(path);
+        if added {
+            fs::create_dir_all(self.backups())?;
+            return fs::write(mark, path.to_string_lossy().as_bytes());
+        }
+        match fs::remove_file(mark) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    fn write(&self, client: McpClientId, change: &Plan) -> Result<()> {
+        let path = change.path.as_path();
         match &change.before {
             Some(before) => self.back_up(client, path, before)?,
             None => {
                 fs::create_dir_all(self.backups()).map_err(|e| failed(path, &e))?;
-                fs::write(self.created_mark(path), &change.path).map_err(|e| failed(path, &e))?;
+                fs::write(self.created_mark(path), path.to_string_lossy().as_bytes())
+                    .map_err(|e| failed(path, &e))?;
             }
         }
         replace(path, &change.after).map_err(|e| failed(path, &e))
@@ -431,6 +555,27 @@ fn name(client: McpClientId) -> &'static str {
         McpClientId::Cursor => "Cursor",
         McpClientId::VsCode => "VS Code",
     }
+}
+
+/// Whether the client reads servers on the web from its settings file.
+fn by_file(client: McpClientId) -> bool {
+    client != McpClientId::ClaudeDesktop
+}
+
+/// What our entry for a server is called.
+fn entry_name(server: McpServer) -> &'static str {
+    match server {
+        McpServer::Wtfsonos => "wtfsonos",
+        McpServer::Sonos => "sonos",
+    }
+}
+
+fn changed(place: &str, added: bool, entry: &CstObjectProp) -> EntryChange {
+    EntryChange { place: place.to_owned(), added, text: entry.to_string() }
+}
+
+fn property_name(property: &CstObjectProp) -> String {
+    property.name().and_then(|name| name.decoded_value().ok()).unwrap_or_default()
 }
 
 /// The property that lists the servers.
@@ -523,17 +668,13 @@ fn hash<'a>(pieces: impl IntoIterator<Item = &'a [u8]>) -> u64 {
     })
 }
 
-fn fingerprint_of(client: McpClientId, connect: bool, files: &[FileChange]) -> String {
-    let head = format!("{client:?} {connect}");
-    let pieces = files.iter().flat_map(|file| {
-        let before = file.before.as_deref();
+fn fingerprint_of(client: McpClientId, server: McpServer, connect: bool, plans: &[Plan]) -> String {
+    let head = format!("{client:?} {server:?} {connect}");
+    let paths: Vec<_> = plans.iter().map(|plan| plan.path.to_string_lossy()).collect();
+    let pieces = plans.iter().zip(&paths).flat_map(|(plan, path)| {
+        let before = plan.before.as_deref();
         let existed: &[u8] = if before.is_some() { b"1" } else { b"0" };
-        [
-            file.path.as_bytes(),
-            existed,
-            before.unwrap_or_default().as_bytes(),
-            file.after.as_bytes(),
-        ]
+        [path.as_bytes(), existed, before.unwrap_or_default().as_bytes(), plan.after.as_bytes()]
     });
     format!("{:016x}", hash(std::iter::once(head.as_bytes()).chain(pieces)))
 }

@@ -2,18 +2,26 @@
 
 use tauri::{AppHandle, Manager, Runtime, async_runtime};
 use wtfsonos_core::{
-    Error, Result,
-    types::{HotkeyAction, PlaybackState, Settings},
+    Error, Result, events,
+    types::{AppWindow, HotkeyAction, PlaybackState, Settings},
 };
 
-use crate::{AppState, playing, window};
+use crate::{AppState, playing, poller, window};
 
-/// Does it in the background: keys arrive on threads that must not wait.
+/// Does it in the background: keys arrive on threads that must not wait. Nothing on the screen
+/// belongs to a key, so a failure opens the flyout, which says what happened and what to do.
 pub fn start<R: Runtime>(app: &AppHandle<R>, action: HotkeyAction) {
     let app = app.clone();
     async_runtime::spawn(async move {
         if let Err(error) = act(&app, action).await {
             tracing::warn!("{action:?}: {error}");
+            if action == HotkeyAction::OpenFlyout {
+                return;
+            }
+            if let Err(error) = window::show(&app, AppWindow::Flyout, None).await {
+                tracing::warn!("the flyout: {error}");
+            }
+            poller::emit(&app, events::ACTION_FAILED, error.report());
         }
     });
 }

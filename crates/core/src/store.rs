@@ -102,7 +102,20 @@ impl Document for LastSystem {
 pub struct PcAudioRestore {
     pub renamed_output: Option<RenamedOutput>,
     pub previous_default_output: Option<OutputId>,
-    pub playback: Option<PlaybackSnapshot>,
+    /// One for each room that still has to get its music back.
+    pub rooms: Vec<TakenRoom>,
+}
+
+/// A room that PC sound took, and what it did before.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenRoom {
+    /// Of the room that was told to play.
+    pub before: PlaybackSnapshot,
+    /// Every room that played along. Any of them may lead the group by now.
+    pub heard_in: Vec<RoomId>,
+    /// It is too late to start music there again. Only the source is put back.
+    pub quietly: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,7 +127,19 @@ pub struct RenamedOutput {
 
 impl Document for PcAudioRestore {
     const FILE: &'static str = "pc-audio-restore.json";
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
+
+    /// Version 1 kept one room, as `playback`.
+    fn migrate(_from: u32, mut fields: Map<String, Value>) -> Result<Map<String, Value>> {
+        let rooms: Vec<Value> = fields
+            .remove("playback")
+            .filter(Value::is_object)
+            .map(|before| serde_json::json!({ "before": before, "heardIn": [], "quietly": true }))
+            .into_iter()
+            .collect();
+        fields.insert("rooms".to_owned(), rooms.into());
+        Ok(fields)
+    }
 }
 
 /// Opens the documents in one folder. Cheap to clone. Calls block for a few milliseconds.
@@ -168,8 +193,7 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
             Err(e) => return Err(storage(e)),
         };
-        let unreadable =
-            |reason: String| Error::Storage(format!("{} is damaged: {reason}", T::FILE));
+        let unreadable = |reason: String| Error::DamagedData(format!("{}: {reason}", T::FILE));
         let mut fields: Map<String, Value> =
             serde_json::from_slice(&bytes).map_err(|e| unreadable(e.to_string()))?;
         let version = fields
@@ -186,6 +210,14 @@ impl Store {
         let document = serde_json::from_value(Value::Object(fields.clone()))
             .map_err(|e| unreadable(e.to_string()))?;
         Ok((document, fields))
+    }
+
+    /// Resets a document only when it is damaged. One from a newer version stays.
+    pub fn repair<T: Document>(&self) -> Result<()> {
+        match self.read::<T>() {
+            Err(Error::DamagedData(_)) => self.reset::<T>().map(drop),
+            other => other.map(drop),
+        }
     }
 
     /// Sets a damaged document aside as `<file>.damaged` and starts it again from its default.
@@ -317,8 +349,8 @@ mod tests {
             let error = store.update::<Settings>(|_| Ok(())).unwrap_err();
             assert_eq!(error == Error::NewerData, newer);
             assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+            assert_eq!(store.repair::<Settings>().is_err(), newer);
         }
-        store.reset::<Settings>().unwrap();
         assert!(store.folder().join("settings.json.damaged").exists());
         assert_eq!(store.read::<Settings>().unwrap(), Settings::default());
     }
@@ -357,6 +389,21 @@ mod tests {
             }
             Ok(fields)
         }
+    }
+
+    #[test]
+    fn the_room_that_version_1_kept_is_still_given_back() {
+        let (_folder, store) = store();
+        fs::create_dir_all(store.folder()).unwrap();
+        let path = store.folder().join(PcAudioRestore::FILE);
+        let playback = r#"{"room":"a","coordinator":"a","state":"playing","uri":"x-rincon-queue:a#0",
+            "uriMetadata":"","track":2,"positionSeconds":null,"volume":9,"muted":false}"#;
+        fs::write(&path, format!(r#"{{"version":1,"playback":{playback}}}"#)).unwrap();
+        let saved = store.read::<PcAudioRestore>().unwrap();
+        assert_eq!((saved.rooms.len(), saved.rooms[0].quietly), (1, true));
+        assert_eq!(saved.rooms[0].before.track, Some(2));
+        fs::write(&path, r#"{"version":1,"playback":null}"#).unwrap();
+        assert_eq!(store.read::<PcAudioRestore>().unwrap(), PcAudioRestore::default());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 /* The frame of each window: top bar, navigation, content, player and mini player. */
 
 .app {
+  position: relative;
   display: grid;
   height: 100%;
   overflow: hidden;
@@ -117,7 +118,9 @@
   border-top-color: var(--color-accent);
 }
 
+/* Positioned, so that hidden labels scroll with their row instead of stretching the document. */
 .content {
+  position: relative;
   grid-area: content;
   overflow-y: auto;
   padding: var(--space-6);
@@ -174,6 +177,7 @@
 
 /* The mini player is the whole window. */
 .mini {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -227,14 +231,12 @@
 /* High contrast draws transparent borders, which would mark every button as the current one. */
 @media (forced-colors: active) {
   .main .nav button,
-  .flyout .nav button,
-  .tabs button {
+  .flyout .nav button {
     border-color: Canvas;
   }
 
   .main .nav button[aria-current],
-  .flyout .nav button[aria-current],
-  .tabs button[aria-current] {
+  .flyout .nav button[aria-current] {
     border-color: Highlight;
   }
 

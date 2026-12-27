@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Manager, Runtime, async_runtime};
 use wtfsonos_core::{
     Error, Result,
-    types::{McpClient, McpClientChange, McpClientId},
+    types::{McpClient, McpClientChange, McpClientId, McpServer},
 };
 use wtfsonos_mcp::clients::Clients;
 
@@ -14,18 +14,20 @@ pub async fn list_mcp_clients<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<McpC
 pub async fn preview_mcp_client_change<R: Runtime>(
     app: &AppHandle<R>,
     client: McpClientId,
+    server: McpServer,
     connect: bool,
 ) -> Result<McpClientChange> {
-    with_clients(app, move |clients| clients.preview(client, connect)).await
+    with_clients(app, move |clients| clients.preview(client, server, connect)).await
 }
 
 pub async fn apply_mcp_client_change<R: Runtime>(
     app: &AppHandle<R>,
     client: McpClientId,
+    server: McpServer,
     connect: bool,
     fingerprint: String,
 ) -> Result<McpClient> {
-    with_clients(app, move |clients| clients.apply(client, connect, &fingerprint)).await
+    with_clients(app, move |clients| clients.apply(client, server, connect, &fingerprint)).await
 }
 
 /// Reads and writes files, so it runs where waiting is allowed.

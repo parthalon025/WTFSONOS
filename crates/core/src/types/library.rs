@@ -95,8 +95,9 @@ contract! {
     pub struct ShareLink {
         pub service: MusicService,
         pub kind: ItemKind,
-        /// False when the service is not linked in the Sonos app, so the link cannot play.
-        pub linked: bool,
+        /// False when the Sonos system does not offer the service at all. True does not mean that
+        /// somebody signed in to it: only playing shows that.
+        pub offered: bool,
     }
 
     /// Something played recently. Kept only on this PC.

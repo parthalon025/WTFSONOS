@@ -219,11 +219,22 @@ async fn values(c: &SonosController, settings: &AlarmSettings) -> Result<[String
 }
 
 /// Creates the alarm when `id` is none, and otherwise replaces that one. Returns its id.
-async fn save(c: &SonosController, id: Option<&str>, values: &[String; 10]) -> Result<String> {
+/// `same_level` says that the level is the one the alarm already had there.
+async fn save(
+    c: &SonosController,
+    id: Option<&str>,
+    values: &[String; 10],
+    same_level: bool,
+) -> Result<String> {
     let mut args: Vec<_> = id.iter().map(|id| ("ID", *id)).collect();
     args.extend(FIELDS.iter().zip(values).map(|((argument, _), v)| (*argument, v.as_str())));
     let action = if id.is_some() { "UpdateAlarm" } else { "CreateAlarm" };
-    match call(c, action, &args).await {
+    let answer = if same_level {
+        c.household.put_back(To::Any, Service::AlarmClock, action, &args).await
+    } else {
+        call(c, action, &args).await
+    };
+    match answer {
         Ok(answer) => match id {
             Some(id) => Ok(id.to_owned()),
             None => Ok(answer.text("AssignedID")?.to_owned()),
@@ -241,7 +252,7 @@ pub async fn list_alarms(c: &SonosController) -> Result<Vec<Alarm>> {
 
 pub async fn create_alarm(c: &SonosController, settings: AlarmSettings) -> Result<Alarm> {
     let values = values(c, &settings).await?;
-    let id = save(c, None, &values).await?;
+    let id = save(c, None, &values, false).await?;
     alarm(&stored_alarm(c, &id).await?)
 }
 
@@ -250,9 +261,15 @@ pub async fn update_alarm(
     id: AlarmId,
     settings: AlarmSettings,
 ) -> Result<Alarm> {
-    let id = stored_alarm(c, id.as_str()).await?.id;
+    let old = stored_alarm(c, id.as_str()).await?;
+    let id = old.id;
     let values = values(c, &settings).await?;
-    save(c, Some(&id), &values).await?;
+    // Only where a person had set this level: in the same rooms.
+    let same = |argument: &str| {
+        FIELDS.iter().position(|(a, _)| *a == argument).is_some_and(|i| old.values[i] == values[i])
+    };
+    let same_level = same("Volume") && same("RoomUUID") && same("IncludeLinkedZones");
+    save(c, Some(&id), &values, same_level).await?;
     alarm(&stored_alarm(c, &id).await?)
 }
 
@@ -260,7 +277,7 @@ pub async fn update_alarm(
 pub async fn set_alarm_enabled(c: &SonosController, id: AlarmId, enabled: bool) -> Result<()> {
     let mut alarm = stored_alarm(c, id.as_str()).await?;
     alarm.set("Enabled", if enabled { "1" } else { "0" });
-    save(c, Some(&alarm.id), &alarm.values).await?;
+    save(c, Some(&alarm.id), &alarm.values, true).await?;
     Ok(())
 }
 

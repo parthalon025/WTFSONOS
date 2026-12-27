@@ -158,7 +158,7 @@ macro_rules! with_speaker_commands {
                 remove_library_share(share: ItemId) -> ();
             }
             library::share_links {
-                /// Recognise a Spotify, Apple Music, TIDAL or Deezer link.
+                /// Recognize a Spotify, Apple Music, TIDAL or Deezer link.
                 inspect_share_link(url: String) -> ShareLink;
                 play_share_link(room: RoomId, url: String, mode: PlayMode) -> ();
             }
@@ -212,15 +212,16 @@ macro_rules! with_app_commands {
                 get_pc_audio() -> PcAudioStatus;
                 /// Tie a Windows output to a room. Null undoes it and restores the output's name.
                 set_pc_audio_route(route: Option<PcAudioRoute>) -> PcAudioStatus;
-                /// Send what the PC plays now to a room, without a spare output.
-                send_pc_sound(room: RoomId) -> PcAudioStatus;
+                /// Send what the PC plays now to a room, without a spare output. The rooms grouped
+                /// with it play too, unless `only_this_room` takes it out of its group meanwhile.
+                send_pc_sound(room: RoomId, only_this_room: bool) -> PcAudioStatus;
                 stop_pc_sound() -> PcAudioStatus;
             }
             assistants {
                 list_mcp_clients() -> Vec<McpClient>;
                 /// Show what would change. Nothing is written.
-                preview_mcp_client_change(client: McpClientId, connect: bool) -> McpClientChange;
-                apply_mcp_client_change(client: McpClientId, connect: bool, fingerprint: String) -> McpClient;
+                preview_mcp_client_change(client: McpClientId, server: McpServer, connect: bool) -> McpClientChange;
+                apply_mcp_client_change(client: McpClientId, server: McpServer, connect: bool, fingerprint: String) -> McpClient;
             }
             windows {
                 show_window(window: AppWindow) -> ();
@@ -230,6 +231,8 @@ macro_rules! with_app_commands {
             system {
                 get_app_info() -> AppInfo;
                 get_diagnostics() -> Diagnostics;
+                /// Start damaged files again from their defaults. The damaged ones are set aside.
+                repair_saved_data() -> ();
                 open_external_page(page: ExternalPage) -> ();
             }
         }

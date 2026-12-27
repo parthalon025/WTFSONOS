@@ -14,5 +14,9 @@ export function App({ window: kind = currentWindow() }: { window?: AppWindow }) 
     document.documentElement.dataset['window'] = kind;
   }, [kind]);
 
-  return <AppProvider>{kind === 'mini' ? <Mini /> : <Shell window={kind} />}</AppProvider>;
+  return (
+    <AppProvider fresh={kind === 'flyout'}>
+      {kind === 'mini' ? <Mini /> : <Shell window={kind} />}
+    </AppProvider>
+  );
 }

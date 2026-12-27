@@ -23,6 +23,8 @@ contract! {
         SonosWebApp,
         ProjectPage,
         ReportProblem,
+        /// Where Claude adds servers that belong to an account.
+        ClaudeConnectors,
     }
 
     /// Facts for troubleshooting. Stays on this PC.
@@ -31,6 +33,11 @@ contract! {
         pub checks: Vec<DiagnosticCheck>,
         /// The same facts as plain text, without addresses or ids, ready to copy.
         pub report: String,
+        /// The newest lines of the log, oldest first. They can name rooms, so they are not in the
+        /// report.
+        pub log: Vec<String>,
+        /// A saved file is damaged, and `repair_saved_data` can start it again.
+        pub repairable: bool,
     }
 
     #[derive(Eq)]
@@ -40,13 +47,27 @@ contract! {
         pub detail: String,
     }
 
-    /// An AI client that can use the WTFSONOS MCP server.
+    /// An AI client that can use MCP servers.
     #[derive(Eq)]
     pub struct McpClient {
         pub id: McpClientId,
         pub name: String,
         pub installed: bool,
+        /// It uses the WTFSONOS server on this PC.
         pub connected: bool,
+        /// It uses Sonos 27mcp, through its settings file.
+        pub sonos_connected: bool,
+        /// False when servers on the web are added in the client's own account instead of a file.
+        pub sonos_by_file: bool,
+    }
+
+    /// A server that an AI client can be connected to.
+    #[derive(Copy, Eq, Hash)]
+    pub enum McpServer {
+        /// This app, on this PC.
+        Wtfsonos,
+        /// The official Sonos server. It needs a Sonos sign-in, which the client keeps.
+        Sonos,
     }
 
     #[derive(Copy, Eq, Hash)]
@@ -61,6 +82,7 @@ contract! {
     #[derive(Eq)]
     pub struct McpClientChange {
         pub client: McpClientId,
+        pub server: McpServer,
         pub connect: bool,
         pub files: Vec<FileChange>,
         /// Pass it to `apply_mcp_client_change`, which refuses if a file changed since the preview.
@@ -70,9 +92,20 @@ contract! {
     #[derive(Eq)]
     pub struct FileChange {
         pub path: String,
-        /// Null when the file does not exist yet.
-        pub before: Option<String>,
-        pub after: String,
+        /// True when the file does not exist yet.
+        pub new_file: bool,
+        /// Only what changes. The rest of the file can hold keys of other servers.
+        pub entries: Vec<EntryChange>,
+    }
+
+    #[derive(Eq)]
+    pub struct EntryChange {
+        /// The list in the file, such as "mcpServers".
+        pub place: String,
+        /// False when it is removed.
+        pub added: bool,
+        /// The whole entry, as it is written in the file.
+        pub text: String,
     }
 
     /// Payload of the `content-changed` event: a list to load again.

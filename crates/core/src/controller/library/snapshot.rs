@@ -78,12 +78,14 @@ pub async fn restore_playback(c: &SonosController, snapshot: PlaybackSnapshot) -
     levels.and(source)
 }
 
-/// Writes only what differs: an assistant's writes are capped, so writing the level a person had
-/// set would otherwise lower it.
+/// Writes only what differs. The level was read from the speaker, so no cap applies to it.
 async fn restore_levels(c: &SonosController, snapshot: &PlaybackSnapshot) -> Result<()> {
     let room = &snapshot.room;
     if volume(c, room).await? != snapshot.volume {
-        set_volume(c, room, snapshot.volume).await?;
+        let level = snapshot.volume.to_string();
+        let args = [("Channel", "Master"), ("DesiredVolume", level.as_str())];
+        let to = To::Room(room);
+        c.household.put_back(to, Service::RenderingControl, "SetVolume", &args).await?;
     }
     if muted(c, room).await? != snapshot.muted {
         set_mute(c, room, snapshot.muted).await?;

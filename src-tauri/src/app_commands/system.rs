@@ -3,14 +3,20 @@ use std::collections::BTreeMap;
 use tauri::{AppHandle, Manager, Runtime};
 use windows_registry::LOCAL_MACHINE;
 use wtfsonos_core::{
-    Error, Result,
-    store::{History, Presets},
-    types::{AppInfo, DiagnosticCheck, Diagnostics, ExternalPage, PcAudioState, Settings, System},
+    Error, Result, events,
+    store::{Document, History, LastSystem, PcAudioRestore, Presets, Store},
+    types::{
+        AppInfo, ContentArea, DiagnosticCheck, Diagnostics, ExternalPage, PcAudioState, Settings,
+        System,
+    },
 };
 
-use crate::AppState;
+use super::settings::restore_windows_settings;
+use crate::{AppState, log, poller};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// How much of the log the page shows.
+const LOG_LINES: usize = 50;
 
 pub async fn get_app_info<R: Runtime>(app: &AppHandle<R>) -> Result<AppInfo> {
     let folder = app.state::<AppState>().store.folder().display().to_string();
@@ -30,11 +36,12 @@ pub async fn get_diagnostics<R: Runtime>(app: &AppHandle<R>) -> Result<Diagnosti
     let store = &state.store;
     let settings = store.read::<Settings>();
     let hotkeys = settings.as_ref().map(|s| s.hotkeys.clone()).unwrap_or_default();
-    let data = settings.map(drop).and(store.read::<Presets>().map(drop));
-    match data.and(store.read::<History>().map(drop)) {
-        Ok(()) => checks.add("Saved data", true, "Readable"),
-        Err(error) => checks.add("Saved data", false, &error.to_string()),
+    let problems = data_problems(store);
+    match problems.first() {
+        None => checks.add("Saved data", true, "Readable"),
+        Some(error) => checks.add("Saved data", false, &error.to_string()),
     }
+    let repairable = problems.iter().any(|error| matches!(error, Error::DamagedData(_)));
 
     let sound = match &state.pc_audio {
         Ok(sound) => sound.status().await,
@@ -60,7 +67,47 @@ pub async fn get_diagnostics<R: Runtime>(app: &AppHandle<R>) -> Result<Diagnosti
         let detail = format!("Used by another program: {}", refused.join(", "));
         checks.add("Hotkeys", false, &detail);
     }
-    Ok(Diagnostics { checks: checks.list, report: checks.report.join("\n") })
+    let log = log::newest(store.folder(), LOG_LINES);
+    Ok(Diagnostics { checks: checks.list, report: checks.report.join("\n"), log, repairable })
+}
+
+fn data_problems(store: &Store) -> Vec<Error> {
+    fn problem<T: Document>(store: &Store) -> Option<Error> {
+        store.read::<T>().err()
+    }
+    [
+        problem::<Settings>(store),
+        problem::<Presets>(store),
+        problem::<History>(store),
+        problem::<LastSystem>(store),
+        problem::<PcAudioRestore>(store),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Only what is damaged starts again. The old file stays beside it as `<file>.damaged`.
+pub async fn repair_saved_data<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
+    let state = app.state::<AppState>();
+    let store = &state.store;
+    let settings = store.repair::<Settings>();
+    let others = [
+        store.repair::<Presets>(),
+        store.repair::<History>(),
+        store.repair::<LastSystem>(),
+        store.repair::<PcAudioRestore>(),
+    ];
+    if settings.is_ok() {
+        // Hotkeys and media keys of settings that are gone must not go on working.
+        restore_windows_settings(app).await;
+        poller::emit(app, events::SETTINGS_CHANGED, store.read::<Settings>()?);
+    }
+    for area in [ContentArea::Presets, ContentArea::History] {
+        poller::content_changed(app, area, None);
+    }
+    state.poller.wake();
+    others.into_iter().fold(settings, Result::and)
 }
 
 #[derive(Default)]
@@ -132,6 +179,7 @@ pub async fn open_external_page<R: Runtime>(app: &AppHandle<R>, page: ExternalPa
         ExternalPage::ConnectionSecurityHelp => {
             "https://support.sonos.com/en-us/article/adjust-connection-security-settings"
         }
+        ExternalPage::ClaudeConnectors => "https://claude.ai/settings/connectors",
         ExternalPage::SonosWebApp => "https://play.sonos.com",
         ExternalPage::ProjectPage => env!("CARGO_PKG_REPOSITORY"),
         ExternalPage::ReportProblem => concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new"),

@@ -1,13 +1,11 @@
-//! A short message over whatever a room is doing. A speaker with the clip service plays it and
-//! carries on by itself. For any other, what it was doing is remembered and put back.
+//! A short message over whatever a room is doing. A speaker with the clip service plays its own
+//! chime and carries on by itself. For spoken text, and any other speaker, what the room was doing
+//! is remembered and put back.
 
 use std::{net::SocketAddr, time::Duration};
 
 use reqwest::header;
-use tokio::{
-    sync::Mutex,
-    time::{Instant, sleep, sleep_until},
-};
+use tokio::{sync::Mutex, time::sleep};
 
 use super::{queue, snapshot};
 use crate::{
@@ -29,7 +27,8 @@ const TIMEOUT: Duration = Duration::from_secs(4);
 /// The key community libraries send. The speaker wants one, and does not care whose.
 const API_KEY: &str = "123e4567-e89b-12d3-a456-426655440000";
 
-/// Where speakers offer to play clips. Not yet confirmed on real speakers.
+/// Where speakers offer to play clips. Only their built-in chime is confirmed on real speakers. A
+/// clip of ours could be accepted and stay silent, so it is never sent this way.
 struct ClipService {
     /// Scheme and port. None when it is not to be used.
     endpoint: Option<(&'static str, u16)>,
@@ -41,15 +40,9 @@ impl ClipService {
         Self { endpoint: (!crate::loopback_only()).then_some(("https", 1443)) }
     }
 
-    /// False when the speaker did not take the clip, so it is safe to play it another way. An error
+    /// False when the speaker did not take the chime, so it is safe to play it another way. An error
     /// means it may be playing.
-    async fn play(
-        &self,
-        room: &RoomId,
-        speaker: SocketAddr,
-        url: &str,
-        volume: Option<u8>,
-    ) -> Result<bool> {
+    async fn chime(&self, room: &RoomId, speaker: SocketAddr, volume: Option<u8>) -> Result<bool> {
         let Some((scheme, port)) = self.endpoint else { return Ok(false) };
         let http = reqwest::Client::builder()
             .timeout(TIMEOUT)
@@ -63,8 +56,7 @@ impl ClipService {
         let mut body = serde_json::json!({
             "name": "WTFSONOS announcement",
             "appId": crate::APP_ID,
-            "clipType": "CUSTOM",
-            "streamUrl": url,
+            "clipType": "CHIME",
         });
         if let Some(volume) = volume {
             body["volume"] = volume.into();
@@ -133,45 +125,40 @@ async fn deliver(
     if volume.is_some_and(|v| v > 100) {
         return invalid("The volume must be 0 to 100.");
     }
-    let clips = c.clips.as_ref().ok_or_else(|| Error::NotSupported("announcements".into()))?;
 
     let _turn = TURN.lock().await;
     let topology = c.household.refresh().await?;
-    let clip = clips.host(&announcement, &speakers(&topology, &rooms)?).await?;
+    let addressed = speakers(&topology, &rooms)?;
     // The clip service does not go through `call`, so the cap is applied here.
     let cap = c.household.assistant_limits()?.map(|limits| limits.volume_cap);
     let loudness = Loudness { asked: volume, cap };
-    let length = clip.duration.min(LONGEST) + TAIL;
 
     let mut others = Vec::new();
     let mut outcome = Ok(());
-    let mut sent = false;
-    for room in &rooms {
-        let speaker = topology.room(room)?.primary().address;
-        // One room that fails must not silence the rest.
-        let taken = match loudness.level(c, room).await {
-            Ok(level) => {
-                let taken = service.play(room, speaker, &clip.url, level).await;
-                sent |= !matches!(taken, Ok(false));
-                taken
+    if announcement == Announcement::Chime {
+        for room in &rooms {
+            let speaker = topology.room(room)?.primary().address;
+            // One room that fails must not silence the rest.
+            let taken = match loudness.level(c, room).await {
+                Ok(level) => service.chime(room, speaker, level).await,
+                Err(error) => Err(error),
+            };
+            match taken {
+                Ok(true) => {}
+                Ok(false) => others.push(room.clone()),
+                Err(error) => outcome = Err(error),
             }
-            Err(error) => Err(error),
-        };
-        match taken {
-            Ok(true) => {}
-            Ok(false) => others.push(room.clone()),
-            Err(error) => outcome = Err(error),
         }
+    } else {
+        others = rooms;
     }
-    let done = Instant::now() + length;
-    if !others.is_empty() {
-        outcome = outcome.and(play_and_restore(c, &others, &clip.url, length, loudness).await);
+    if others.is_empty() {
+        return outcome;
     }
-    if sent {
-        // The clip must stay available until the speakers have fetched and played it.
-        sleep_until(done).await;
-    }
-    outcome
+    let clips = c.clips.as_ref().ok_or_else(|| Error::NotSupported("announcements".into()))?;
+    let clip = clips.host(&announcement, &addressed).await?;
+    let length = clip.duration.min(LONGEST) + TAIL;
+    outcome.and(play_and_restore(c, &others, &clip.url, length, loudness).await)
 }
 
 /// Those that may fetch the clip: the rooms, and whoever leads their groups.
@@ -384,6 +371,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn spoken_text_never_depends_on_the_clip_service() {
+        let (fake, controller, _folder) = setup(Caller::Person).await;
+        let (service, requests) = clip_service(200).await;
+        let room = RoomId(fake.room(WORKSHOP));
+        let text = Announcement::Text { text: "Dinner".to_owned() };
+        deliver(&controller, &service, vec![room], text, None).await.unwrap();
+
+        assert!(requests.lock().unwrap().is_empty());
+        assert!(fake.commands().iter().any(|r| r.arg("CurrentURI") == Some(URL)));
+        assert!(fake.state().primary(WORKSHOP).plays_queue());
+    }
+
+    #[tokio::test]
     async fn a_speaker_with_the_clip_service_is_not_interrupted() {
         let (fake, controller, _folder) = setup(Caller::Person).await;
         let (service, requests) = clip_service(200).await;
@@ -392,12 +392,13 @@ mod tests {
         let request = requests.lock().unwrap().remove(0);
         let room = fake.room(WORKSHOP);
         assert!(request.starts_with(&format!("POST /api/v1/players/{room}/audioClip ")));
-        assert!(request.contains(URL) && request.contains("\"volume\":35"), "{request}");
+        assert!(request.contains("\"clipType\":\"CHIME\""), "{request}");
+        assert!(request.contains("\"volume\":35"), "{request}");
         assert!(fake.commands().is_empty());
     }
 
     #[tokio::test]
-    async fn a_refused_clip_is_played_the_other_way() {
+    async fn a_refused_chime_is_played_the_other_way() {
         let (fake, controller, _folder) = setup(Caller::Person).await;
         let (service, requests) = clip_service(404).await;
         announce_in(&fake, &controller, &service, None).await.unwrap();

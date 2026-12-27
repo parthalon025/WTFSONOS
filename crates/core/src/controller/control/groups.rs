@@ -109,7 +109,7 @@ async fn attach(c: &SonosController, room: &RoomId, lead: &RoomId) -> Result<()>
 }
 
 /// Puts `room` on its own.
-async fn detach(c: &SonosController, room: &RoomId) -> Result<()> {
+pub(crate) async fn detach(c: &SonosController, room: &RoomId) -> Result<()> {
     let action = "BecomeCoordinatorOfStandaloneGroup";
     c.household.call(To::Room(room), Service::AvTransport, action, &[]).await.map(drop)
 }

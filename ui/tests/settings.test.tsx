@@ -2,6 +2,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { expect, test } from 'vitest';
 
+import { createMockBackend } from '../src/contract/mock';
 import { accelerator } from '../src/views/hotkeys';
 import { open, sent, show } from './show';
 
@@ -96,6 +97,12 @@ test('a preset starts from the room and is applied', async () => {
   expect(await screen.findByText('Work is set.')).toBeInTheDocument();
 });
 
+test('a preset without a name is refused when it is saved, as in the real app', async () => {
+  const backend = createMockBackend();
+  const preset = await backend.call('capture_preset', { room: 'workshop', name: '' });
+  await expect(backend.call('save_preset', { id: null, preset })).rejects.toThrow('Give it a name.');
+});
+
 test('PC sound ties an output to a room without renaming it unless asked', async () => {
   const { backend, user } = show();
   await open(user, 'PC sound');
@@ -104,7 +111,7 @@ test('PC sound ties an output to a room without renaming it unless asked', async
   await user.click(screen.getByRole('button', { name: 'Use this output' }));
   expect(sent(backend).at(-1)).toEqual({
     command: 'set_pc_audio_route',
-    args: { route: { output: 'digital', room: 'workshop', renameOutput: false } },
+    args: { route: { output: 'digital', room: 'workshop', renameOutput: false, onlyThisRoom: false } },
   });
   expect(await screen.findByText('Ready: waiting for sound')).toBeInTheDocument();
 
@@ -113,6 +120,26 @@ test('PC sound ties an output to a room without renaming it unless asked', async
   await user.click(screen.getByRole('button', { name: 'Stop' }));
   await user.click(screen.getByRole('button', { name: 'Turn off' }));
   expect(sent(backend).at(-1)).toEqual({ command: 'set_pc_audio_route', args: { route: null } });
+});
+
+test('PC sound names the rooms that would play it, and can take one room alone', async () => {
+  const backend = createMockBackend();
+  await backend.call('join_room', { room: 'greenhouse', with: 'workshop' });
+  const { user } = show('main', backend);
+  await open(user, 'PC sound');
+  const now = within(await screen.findByRole('region', { name: 'Send now' }));
+  expect(now.getByText('Plays in every room of the group: Workshop + Greenhouse.')).toBeInTheDocument();
+  const route = within(screen.getByRole('form', { name: 'As a Windows output' }));
+  expect(route.getByText(/Workshop \+ Greenhouse/)).toBeInTheDocument();
+  expect(screen.getByText('PC sound is off')).toBeInTheDocument();
+
+  await user.click(now.getByRole('checkbox', { name: /^Only in Workshop/ }));
+  await user.click(now.getByRole('button', { name: 'Send to Workshop' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'send_pc_sound',
+    args: { room: 'workshop', onlyThisRoom: true },
+  });
+  expect(await screen.findByText('Playing on Workshop')).toBeInTheDocument();
 });
 
 test('the theme is applied, and everything that touches Windows starts off', async () => {
@@ -213,14 +240,59 @@ test('an assistant is connected only after its change is shown', async () => {
   const { backend, user } = show();
   await open(user, 'Settings');
   await user.click(tab('Assistants'));
-  await user.click(await screen.findByRole('button', { name: 'Connect Claude Code' }));
-  const dialog = within(await screen.findByRole('dialog', { name: 'Connect Claude Code?' }));
-  expect(dialog.getByRole('region', { name: /after$/ })).toHaveTextContent('wtfsonos');
+  await user.click(await screen.findByRole('button', { name: 'Connect Claude Code to WTFSONOS' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Connect Claude Code to WTFSONOS?' }));
+  expect(dialog.getByRole('region', { name: 'Added to mcpServers' })).toHaveTextContent('wtfsonos');
   expect(sent(backend).map(({ command }) => command)).not.toContain('apply_mcp_client_change');
   await user.click(dialog.getByRole('button', { name: 'Make this change' }));
-  expect(await screen.findByRole('button', { name: 'Disconnect Claude Code' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Connect Cursor' })).not.toBeInTheDocument();
+  expect(
+    await screen.findByRole('button', { name: 'Disconnect Claude Code from WTFSONOS' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Cursor/ })).not.toBeInTheDocument();
   expect(screen.getByRole('slider', { name: 'Loudest volume an assistant can set' })).toHaveValue('60');
+});
+
+test('Sonos 27mcp is connected on its own, after its three facts are shown', async () => {
+  const { backend, user } = show();
+  await open(user, 'Settings');
+  await user.click(tab('Assistants'));
+  await user.click(await screen.findByRole('button', { name: 'Connect Claude Code to Sonos 27mcp' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  for (const fact of [
+    /needs a Sonos sign-in/,
+    /goes through the Sonos cloud/,
+    /not follow the volume limit/,
+  ]) {
+    expect(dialog.getByText(fact)).toBeInTheDocument();
+  }
+  await user.click(dialog.getByRole('button', { name: 'Make this change' }));
+  expect(
+    await screen.findByRole('button', { name: 'Disconnect Claude Code from Sonos 27mcp' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Connect Claude Code to WTFSONOS' })).toBeInTheDocument();
+  expect(sent(backend).at(-1)?.args).toMatchObject({ server: 'sonos', connect: true });
+
+  // Claude Desktop keeps it in the account, so there are steps instead of a button.
+  await user.click(screen.getByRole('button', { name: 'Open connectors for Claude Desktop' }));
+  expect(sent(backend).at(-1)?.args).toEqual({ page: 'claudeConnectors' });
+});
+
+test('damaged data can be repaired from the diagnostics, after a question', async () => {
+  const backend = createMockBackend();
+  const healthy = await backend.call('get_diagnostics');
+  backend.stub('get_diagnostics', () => ({ ...healthy, repairable: true }));
+  const { user } = show('main', backend);
+  await open(user, 'Settings');
+  await user.click(tab('Diagnostics'));
+  expect(await screen.findByRole('region', { name: 'Recent problems' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Repair saved data' }));
+  expect(sent(backend)).toEqual([]);
+  backend.stub('get_diagnostics', () => healthy);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Repair' }));
+  expect(sent(backend).at(-1)?.command).toBe('repair_saved_data');
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Repair saved data' })).not.toBeInTheDocument();
+  });
 });
 
 test('about and diagnostics', async () => {
@@ -228,7 +300,7 @@ test('about and diagnostics', async () => {
   await open(user, 'Settings');
   await user.click(tab('About'));
   expect(await screen.findByText('0.1.0')).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Geist licence' })).toHaveTextContent('SIL Open Font License');
+  expect(screen.getByRole('region', { name: 'Geist license' })).toHaveTextContent('SIL Open Font License');
   await user.click(tab('Diagnostics'));
   await user.click(await screen.findByRole('button', { name: 'Copy report' }));
   expect(await screen.findByText('Report copied.')).toBeInTheDocument();

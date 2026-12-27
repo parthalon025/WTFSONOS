@@ -11,6 +11,11 @@ export function fail(kind: Contract.ErrorKind, message: string, nextStep: string
   throw new BackendError({ kind, message, nextStep });
 }
 
+/** The same names the core accepts. */
+export function checkName(name: string): string {
+  return name.trim() || fail('invalidInput', 'Give it a name.', 'Correct it and try again.');
+}
+
 export const notFound = () => fail('notFound', 'That item no longer exists.', 'Refresh and try again.');
 
 export type Emit = <K extends keyof Contract.Events>(event: K, payload: Contract.Events[K]) => void;

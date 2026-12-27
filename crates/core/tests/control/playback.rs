@@ -1,6 +1,10 @@
 //! Transport, play modes, the sleep timer, sources and autoplay.
 
-use wtfsonos_core::{Caller, Controller, Error, store::PcAudioRestore, types::*};
+use wtfsonos_core::{
+    Caller, Controller, Error,
+    store::{PcAudioRestore, TakenRoom},
+    types::*,
+};
 use wtfsonos_fake::rooms::*;
 
 use crate::{Setup, setup, setup_as};
@@ -74,7 +78,7 @@ async fn sound_sent_by_this_pc_is_recognised() {
     assert!(matches!(playback(&s, BOATHOUSE).await.source, Source::Radio { .. }));
     s.store
         .update::<PcAudioRestore>(|x| {
-            x.playback = Some(PlaybackSnapshot {
+            let before = PlaybackSnapshot {
                 room: room.clone(),
                 coordinator: room,
                 state: PlaybackState::Stopped,
@@ -84,7 +88,8 @@ async fn sound_sent_by_this_pc_is_recognised() {
                 position_seconds: None,
                 volume: 20,
                 muted: false,
-            });
+            };
+            x.rooms = vec![TakenRoom { before, heard_in: vec![], quietly: false }];
             Ok(())
         })
         .unwrap();

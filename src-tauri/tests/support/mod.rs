@@ -67,6 +67,9 @@ impl Desktop for FakeDesktop {
         self.called(format!("media keys {on}"));
         Ok(())
     }
+    fn text_scale(&self) -> f64 {
+        1.0
+    }
     fn show(&self, _playing: Option<&NowPlaying>, tooltip: &str) {
         tooltip.clone_into(&mut self.tooltip.lock().unwrap());
     }
@@ -121,7 +124,8 @@ pub async fn start() -> TestApp {
             .build()
             .unwrap()
     };
-    let (main, mini) = (window("main"), window("mini"));
+    // The flyout too: made by the app, it would use the real folder.
+    let (main, mini, _) = (window("main"), window("mini"), window("flyout"));
     TestApp { main, mini, fake, desktop, store, app, _folder: folder }
 }
 

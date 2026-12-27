@@ -64,6 +64,16 @@ test('open panels, forms and a question', async () => {
   expect(await violations()).toEqual([]);
 });
 
+test('the first steps', async () => {
+  const backend = createMockBackend();
+  await backend.call('change_setting', { change: { setting: 'welcomed', value: false } });
+  const { user } = show('flyout', backend);
+  for (const button of ['Next', 'Next', 'Done']) {
+    await user.click(await screen.findByRole('button', { name: button }));
+    expect(await violations()).toEqual([]);
+  }
+});
+
 test.each(['flyout', 'mini'] as const)('the %s', async (window) => {
   show(window);
   await screen.findAllByRole('slider');

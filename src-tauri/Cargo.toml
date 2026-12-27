@@ -28,6 +28,7 @@ tauri-plugin-global-shortcut.workspace = true
 tauri-plugin-single-instance.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 windows-registry.workspace = true
 wtfsonos-core.workspace = true
 wtfsonos-mcp.workspace = true
@@ -38,6 +39,7 @@ windows = { workspace = true, features = [
   "Foundation",
   "Media",
   "Storage_Streams",
+  "UI_ViewManagement",
   "Win32_Foundation",
   "Win32_System_WinRT",
   "Win32_UI_Shell",

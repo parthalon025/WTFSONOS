@@ -9,9 +9,9 @@ use rmcp::{
 use wtfsonos_core::{
     Error, Result,
     types::{
-        AlarmId, AlarmSettings, Announcement, AssistantSettings, DeviceControlChange, ItemId,
-        ItemPage, PresetId, Recurrence, RepeatMode, RoomId, Settings, SoundChange, SourceChoice,
-        SurroundMusicMode,
+        AlarmId, AlarmSettings, Announcement, AssistantSettings, Autoplay, AutoplaySource,
+        DeviceControlChange, ItemId, ItemPage, PresetId, Recurrence, RepeatMode, RoomId, Settings,
+        SoundChange, SourceChoice, SurroundMusicMode, System,
     },
 };
 
@@ -139,7 +139,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Set, raise, lower or mute the volume of a room or its group. The user's limit cannot be passed.",
+        description = "Set, raise, lower, mute or hold the volume of a room or its group. The user's limit cannot be passed.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -154,11 +154,22 @@ impl Server {
         if args.level.is_some() && args.delta.is_some() {
             return Err(invalid("Give a level or a delta, not both.").into());
         }
-        if args.level.is_none() && args.delta.is_none() && args.mute.is_none() {
-            return Err(invalid("Give a level, a delta or mute.").into());
+        if args.level.is_none()
+            && args.delta.is_none()
+            && args.mute.is_none()
+            && args.hold.is_none()
+        {
+            return Err(invalid("Give a level, a delta, mute or hold.").into());
+        }
+        let level_group = args.scope == Some(args::Scope::LevelGroup);
+        if level_group && args.level.is_none() {
+            return Err(invalid("\"level_group\" needs a level.").into());
+        }
+        let group = level_group || args.scope == Some(args::Scope::Group);
+        if group && args.hold.is_some() {
+            return Err(invalid("Only a single room can be held at a volume.").into());
         }
         let (c, room) = (self.controller(), self.room(&args.target).await?);
-        let group = args.scope == Some(args::Scope::Group);
         let mute = async |muted: bool| {
             if group {
                 c.set_group_mute(room.clone(), muted).await
@@ -171,6 +182,10 @@ impl Server {
             mute(true).await?;
         }
         let volume = match (args.level, args.delta) {
+            (Some(level), _) if level_group => {
+                c.level_group(room.clone(), level).await?;
+                Some(level.min(self.limits()?.volume_cap))
+            }
             (Some(level), _) if group => Some(c.set_group_volume(room.clone(), level).await?),
             (Some(level), _) => Some(c.set_room_volume(room.clone(), level).await?),
             (_, Some(delta)) if group => Some(c.adjust_group_volume(room.clone(), delta).await?),
@@ -179,6 +194,17 @@ impl Server {
         };
         if args.mute == Some(false) {
             mute(false).await?;
+        }
+        match args.hold {
+            Some(true) => {
+                let level = match volume {
+                    Some(level) => level,
+                    None => self.volume_of(&room).await?,
+                };
+                c.lock_room_volume(room, Some(level)).await?;
+            }
+            Some(false) => c.lock_room_volume(room, None).await?,
+            None => {}
         }
         let cap = self.limits()?.volume_cap;
         let capped = args.level.is_some_and(|level| level > cap)
@@ -326,7 +352,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List favorites, playlists, saved radio stations or the music library, or search them.",
+        description = "List favorites, playlists, saved radio stations, the music library or what was played recently, or search them.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -346,6 +372,9 @@ impl Server {
         let all = match args.source {
             S::Favorites => c.list_favorites().await?,
             S::Radio => c.list_radio_stations().await?,
+            S::History => {
+                c.list_recently_played().await?.into_iter().map(|entry| entry.item).collect()
+            }
             S::Playlists => match container {
                 Some(playlist) => {
                     let page = c.get_playlist(playlist, offset, limit).await?;
@@ -379,7 +408,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Play a favorite, playlist, station, library entry or queue entry. Mode \"replace\", the default, empties the queue first.",
+        description = "Play a favorite, playlist, station, library entry, queue entry or a link from a music service. Mode \"replace\", the default, empties the queue first.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -392,8 +421,13 @@ impl Server {
         Parameters(args): Parameters<args::PlayItem>,
     ) -> Result<Json<Done>, Failure> {
         let room = self.room(&args.target).await?;
-        let mode = args.mode.unwrap_or(args::Mode::Replace);
-        self.controller().play_item(room, ItemId(args.item_id), mode.into()).await?;
+        let mode = args.mode.unwrap_or(args::Mode::Replace).into();
+        let c = self.controller();
+        match (args.item_id, args.link) {
+            (Some(item), None) => c.play_item(room, ItemId(item), mode).await?,
+            (None, Some(link)) => c.play_share_link(room, link, mode).await?,
+            _ => return Err(invalid("Give item_id or link, one of them.").into()),
+        }
         done(format!("Done in {}.", clean(&args.target)))
     }
 
@@ -410,9 +444,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<args::PlayUrl>,
     ) -> Result<Json<Done>, Failure> {
-        if !self.limits()?.allow_play_url {
-            return Err(Error::AssistantNotAllowed("play web addresses".to_owned()).into());
-        }
+        self.check_url_allowed()?;
         links::check(&args.url).await?;
         let room = self.room(&args.target).await?;
         self.controller().play_url(room, args.url, args.title).await?;
@@ -565,7 +597,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a playlist, add to it, reorder it, or add a favorite.",
+        description = "Create a playlist, add to it, reorder or rename it, save a radio station, or have the music library read again.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -599,21 +631,29 @@ impl Server {
                 c.move_in_playlist(id, from, to, update_id).await?;
                 done("Reordered the playlist.")
             }
-            A::AddFavorite => {
-                match (args.item_id, args.target) {
-                    (Some(item), None) => c.add_favorite(ItemId(item)).await?,
-                    (None, Some(target)) => {
-                        c.add_playing_to_favorites(self.room(&target).await?).await?;
-                    }
-                    _ => return Err(invalid("Give item_id or target, one of them.").into()),
-                }
-                done("Added to the favorites.")
+            A::Rename => {
+                let title = needed(args.title.clone(), "Give the new title.")?;
+                c.rename_playlist(playlist()?, title).await?;
+                done("Renamed the playlist.")
+            }
+            A::AddStation => {
+                // A saved station plays with play_item, so this must not get around play_url.
+                self.check_url_allowed()?;
+                let title = needed(args.title.clone(), "Give the station a title.")?;
+                let url = needed(args.url.clone(), "Give the url of the stream.")?;
+                links::check(&url).await?;
+                c.add_radio_station(title, url).await?;
+                done("Saved the station.")
+            }
+            A::ReindexLibrary => {
+                c.reindex_library().await?;
+                done("The speakers are reading the music library again.")
             }
         }
     }
 
     #[tool(
-        description = "Delete an alarm, a playlist or a favorite for good.",
+        description = "Delete an alarm, a playlist, one track of a playlist, a favorite, a radio station, a preset or a saved group for good.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -629,13 +669,21 @@ impl Server {
         match args.kind {
             args::Saved::Alarm => c.delete_alarm(AlarmId(args.id)).await?,
             args::Saved::Playlist => c.delete_playlist(ItemId(args.id)).await?,
+            args::Saved::PlaylistTrack => {
+                let index = from_one(needed(args.position, "Give the position of the track.")?)?;
+                let id = ItemId(args.id);
+                let update_id = c.get_playlist(id.clone(), 0, 1).await?.update_id;
+                c.remove_from_playlist(id, vec![index], update_id).await?;
+            }
             args::Saved::Favorite => c.remove_favorite(ItemId(args.id)).await?,
+            args::Saved::RadioStation => c.remove_radio_station(ItemId(args.id)).await?,
+            args::Saved::Preset => c.delete_preset(PresetId(args.id)).await?,
         }
         done("Deleted.")
     }
 
     #[tool(
-        description = "List the user's presets, or apply one: it groups rooms, sets levels and may replace the queue with its music.",
+        description = "List the user's presets and saved groups, save one from what a group does now, or apply one: that groups rooms, sets levels and may replace the queue with its music.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -654,6 +702,18 @@ impl Server {
                 let names = self.names().await;
                 let presets = presets.iter().map(|p| PresetView::new(p, &names)).collect();
                 Ok(Json(PresetsView { presets: Some(presets), done: None }))
+            }
+            args::PresetAction::Save => {
+                let name = needed(args.name, "Give the preset a name.")?;
+                let target = needed(args.target, "Name the room whose group to save.")?;
+                let mut contents = c.capture_preset(self.room(&target).await?, name).await?;
+                if args.only_group == Some(true) {
+                    contents.item = None;
+                    contents.rooms.iter_mut().for_each(|room| room.sound.clear());
+                }
+                let saved = c.save_preset(None, contents).await?;
+                let done = format!("Saved {} as {}.", clean(&saved.contents.name), saved.id);
+                Ok(Json(PresetsView { presets: None, done: Some(done) }))
             }
             args::PresetAction::Apply => {
                 let wanted = needed(args.preset_id, "Give preset_id, an id or a name.")?;
@@ -692,7 +752,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Send what this PC plays to a room, stop that, or ask what is being sent. The sound lags, which suits music, not video. WTFSONOS must be running.",
+        description = "Send what this PC plays to a room, stop that, or ask what is being sent. Every room grouped with it plays too, unless only_this_room is true: the answer names the rooms. The sound lags, which suits music, not video. WTFSONOS must be running.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -710,14 +770,20 @@ impl Server {
             args::PcAudioAction::Stop => sound.stop().await?,
             args::PcAudioAction::Start => {
                 let target = needed(args.target, "Name the room to send the sound to.")?;
-                sound.send_now(self.room(&target).await?).await?
+                let only = args.only_this_room.unwrap_or(false);
+                sound.send_now(self.room(&target).await?, only).await?
             }
         };
-        Ok(Json(PcAudioView::new(&status, &self.names().await)))
+        let view = match self.controller().get_system().await {
+            Ok(system) => PcAudioView::new(&status, &system),
+            // What was done must not be reported as failed.
+            Err(_) => PcAudioView::new(&status, &System::default()),
+        };
+        Ok(Json(view))
     }
 
     #[tool(
-        description = "Rename a room, or set its status light and button lock. Off until the user allows it in WTFSONOS, Settings, Assistants.",
+        description = "Rename a room, or set its status light, button lock, line-in and autoplay. Off until the user allows it in WTFSONOS, Settings, Assistants.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -732,10 +798,42 @@ impl Server {
         if !self.limits()?.allow_room_setup {
             return Err(Error::AssistantNotAllowed("change room setup".to_owned()).into());
         }
-        if args.name.is_none() && args.status_light.is_none() && args.touch_lock.is_none() {
-            return Err(invalid("Give a name, status_light or touch_lock.").into());
+        let line_in = args.line_in_name.is_some() || args.line_in_level.is_some();
+        if args.name.is_none()
+            && args.status_light.is_none()
+            && args.touch_lock.is_none()
+            && args.autoplay.is_none()
+            && !line_in
+        {
+            return Err(invalid("Give something to change.").into());
         }
         let (c, room) = (self.controller(), self.room(&args.room).await?);
+        let autoplay = match args.autoplay {
+            Some(wanted) => {
+                let source = match wanted.source {
+                    args::AutoplayInput::Tv => AutoplaySource::Tv,
+                    args::AutoplayInput::LineIn => AutoplaySource::LineIn,
+                };
+                let plays = match wanted.room {
+                    Some(name) => Some(self.room(&name).await?),
+                    None => None,
+                };
+                let include_grouped_rooms = wanted.include_grouped_rooms.unwrap_or(false);
+                Some((
+                    source,
+                    Autoplay { room: plays, volume: wanted.volume, include_grouped_rooms },
+                ))
+            }
+            None => None,
+        };
+        if line_in {
+            let now = c.get_line_in(room.clone()).await?;
+            let name = args.line_in_name.unwrap_or(now.name);
+            c.set_line_in(room.clone(), name, args.line_in_level.unwrap_or(now.level)).await?;
+        }
+        if let Some((source, autoplay)) = autoplay {
+            c.set_autoplay(room.clone(), source, autoplay).await?;
+        }
         if let Some(on) = args.status_light {
             c.set_device_control(room.clone(), DeviceControlChange::StatusLight(on)).await?;
         }
@@ -763,6 +861,20 @@ impl Server {
     /// Read at each use, so a change in the interface counts at once.
     fn limits(&self) -> Result<AssistantSettings> {
         Ok(self.services.store.read::<Settings>()?.assistant)
+    }
+
+    fn check_url_allowed(&self) -> Result<()> {
+        if self.limits()?.allow_play_url {
+            Ok(())
+        } else {
+            Err(Error::AssistantNotAllowed("play web addresses".to_owned()))
+        }
+    }
+
+    async fn volume_of(&self, room: &RoomId) -> Result<u8> {
+        let system = self.controller().get_system().await?;
+        let found = system.rooms.iter().find(|r| r.id == *room);
+        found.map(|r| r.volume).ok_or(Error::RoomNotFound)
     }
 
     async fn room(&self, name: &str) -> Result<RoomId> {

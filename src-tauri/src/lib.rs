@@ -6,6 +6,7 @@ mod app_commands;
 pub mod art;
 mod cleanup;
 pub mod desktop;
+mod log;
 mod mcp;
 mod media;
 mod placement;
@@ -49,7 +50,7 @@ pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
     let result = match Mode::from_args(args) {
         Mode::App { minimized } => app::run(minimized),
         Mode::Mcp => mcp::run(),
-        Mode::Cleanup => cleanup::run(),
+        Mode::Cleanup => return cleanup::run(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

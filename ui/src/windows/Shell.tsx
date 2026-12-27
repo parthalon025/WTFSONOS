@@ -18,8 +18,9 @@ import { Rooms } from '../views/rooms';
 import { Settings } from '../views/settings';
 import { Sound } from '../views/sound';
 import { NoSpeakers, Searching, UpnpOff } from '../views/status';
+import { Welcome } from '../views/welcome';
 
-const VIEWS: Record<Exclude<ViewId, 'more'>, [string, IconName]> = {
+const VIEWS: Record<Exclude<ViewId, 'more' | 'welcome'>, [string, IconName]> = {
   rooms: ['Rooms', 'rooms'],
   playing: ['Now playing', 'playing'],
   queue: ['Queue', 'queue'],
@@ -157,7 +158,10 @@ const OFFLINE: ErrorReport = {
 function View() {
   const { system, problem, loading, view, refresh } = useApp();
 
+  // These work without a speaker, and lead to the help when there is none.
   if (view === 'settings') return <Settings system={system} />;
+  if (view === 'more') return <More />;
+  if (view === 'welcome') return <Welcome />;
   if (problem?.kind === 'upnpDisabled') return <UpnpOff />;
   if (!system && loading) return <Searching />;
   if (!system || system.rooms.length === 0) return loading ? <Searching /> : <NoSpeakers />;
@@ -188,7 +192,6 @@ function View() {
       {view === 'alarms' && <Alarms system={system} />}
       {view === 'presets' && <Presets system={system} />}
       {view === 'pc' && <PcSound system={system} />}
-      {view === 'more' && <More />}
     </>
   );
 }
@@ -198,14 +201,26 @@ export function Shell({ window: kind }: { window: 'flyout' | 'main' }) {
   const flyout = kind === 'flyout';
   const content = useRef<HTMLElement>(null);
 
-  // A new view starts at its top.
+  // A new view starts at its top. When the button that opened it is gone with the old view, the
+  // keyboard goes on from the heading of the new one.
+  const lastView = useRef(view);
   useEffect(() => {
-    if (content.current) content.current.scrollTop = 0;
+    if (lastView.current === view) return;
+    lastView.current = view;
+    if (!content.current) return;
+    content.current.scrollTop = 0;
+    const heading = content.current.querySelector('h2');
+    if (!heading || document.activeElement !== document.body) return;
+    heading.tabIndex = -1;
+    heading.focus();
   }, [view]);
 
   useEffect(() => {
     if (!flyout) return;
     const hide = (event: KeyboardEvent) => {
+      // In a field with a word in it, Escape first clears the word.
+      const { target } = event;
+      if (target instanceof HTMLInputElement && target.type === 'search' && target.value !== '') return;
       if (event.key === 'Escape' && !event.defaultPrevented) void run('hide_window', { window: 'flyout' });
     };
     document.addEventListener('keydown', hide);
@@ -215,7 +230,8 @@ export function Shell({ window: kind }: { window: 'flyout' | 'main' }) {
   }, [flyout, run]);
 
   // Rooms and Now playing show the same controls themselves.
-  const player = system && problem?.kind !== 'upnpDisabled' && view !== 'playing' && view !== 'rooms';
+  const showsThem = view === 'playing' || view === 'rooms' || view === 'welcome';
+  const player = system && problem?.kind !== 'upnpDisabled' && !showsThem;
 
   return (
     <div className={`app ${kind}`}>

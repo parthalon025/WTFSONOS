@@ -7,8 +7,24 @@ use crate::{
     types::{ArtId, PlayerId},
 };
 
-/// The only places speakers keep pictures. Nothing else is ever requested for an art id.
-const ART_PATHS: [&str; 2] = ["/getaa?", "/img/"];
+/// Whether a path is one of the only places where speakers keep pictures. Nothing else is ever
+/// requested for an art id. A path is refused when the HTTP client could read it another way: with
+/// dot segments, backslashes or escapes it would reach any page of the speaker.
+fn is_art_path(path: &str) -> bool {
+    if path.contains(|c: char| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let (page, query) = path.split_once('?').map_or((path, None), |(p, q)| (p, Some(q)));
+    if page == "/getaa" {
+        return query.is_some();
+    }
+    page.strip_prefix("/img/").is_some_and(|rest| {
+        rest.split('/').all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+    })
+}
 
 /// The art of something a speaker described. `art_uri` is its `albumArtURI`. A picture that is not
 /// on a speaker cannot be loaded, so the speaker is asked for the art of `track_uri` instead.
@@ -43,8 +59,7 @@ pub async fn load_art(c: &SonosController, art: ArtId) -> Result<Art> {
         let path = path.find('/').map_or("", |start| &path[start..]);
         (vec![speaker.ok_or(Error::ItemNotFound)?.id.clone()], path)
     };
-    let odd = |c: char| c.is_control() || c.is_whitespace();
-    if !ART_PATHS.iter().any(|p| path.starts_with(p)) || path.contains(odd) {
+    if !is_art_path(path) {
         return Err(Error::ItemNotFound);
     }
 
@@ -82,5 +97,32 @@ mod tests {
         assert_eq!(id(cover, ""), None);
         assert_eq!(art_id(None, "t"), None);
         assert_eq!(id(" ", "t"), None);
+    }
+
+    #[test]
+    fn only_picture_paths_are_requested() {
+        for path in
+            ["/getaa?s=1&u=x-file-cifs%3a%2f%2fnas%2fa.flac", "/img/a-b/c_1.png", "/img/x.png?v=2"]
+        {
+            assert!(is_art_path(path), "{path}");
+        }
+        for path in [
+            "/img/../wifictrl?wifi=off",
+            "/img/%2e%2e/reboot",
+            "/img/..\\status/zp",
+            "/img/./../reboot",
+            "/img//reboot",
+            "/img/",
+            "/getaa",
+            "/getaa/../reboot?x",
+            "/getaa#?",
+            "/getaab?x",
+            "//example.com/img/a.png",
+            "/img/a b.png",
+            "/reboot?/img/a.png",
+            "",
+        ] {
+            assert!(!is_art_path(path), "{path}");
+        }
     }
 }

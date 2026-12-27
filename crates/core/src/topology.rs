@@ -1,6 +1,6 @@
 //! Which speakers exist, how they are bonded into rooms, and how rooms are grouped.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use crate::{
     error::{Error, Result},
@@ -113,6 +113,17 @@ impl Topology {
         self.players().find(|p| p.id == *id).ok_or(Error::RoomNotFound)
     }
 
+    /// Refuses a system with a speaker outside the local network. Anything on the network can answer
+    /// a search, and must not be able to send this app's requests somewhere else.
+    pub fn on_this_network(self) -> Result<Self> {
+        let here = |p: &ZonePlayer| is_local(p.address.ip(), crate::loopback_only());
+        if self.players().all(here) {
+            Ok(self)
+        } else {
+            Err(Error::BadResponse("ZoneGroupState, a speaker outside your network".to_owned()))
+        }
+    }
+
     /// Parses the `ZoneGroupState` argument of `GetZoneGroupState`.
     pub fn parse(xml: &str) -> Result<Self> {
         let bad = |what: &str| Error::BadResponse(format!("ZoneGroupState, {what}"));
@@ -197,6 +208,16 @@ pub fn address_in_url(url: &str) -> Option<SocketAddr> {
     host.parse().ok().or_else(|| Some(SocketAddr::new(host.parse().ok()?, SONOS_PORT)))
 }
 
+/// The private and link-local addresses speakers get. This PC itself counts in development builds.
+fn is_local(address: IpAddr, development: bool) -> bool {
+    match address {
+        IpAddr::V4(v4) => {
+            v4.is_private() || v4.is_link_local() || (development && v4.is_loopback())
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
 /// Splits `<id>:LF,RF;<id>:SW` into ids and channels.
 fn channel_map(map: Option<&str>) -> impl Iterator<Item = (&str, &str)> {
     map.unwrap_or_default().split(';').filter_map(|entry| entry.split_once(':'))
@@ -259,6 +280,23 @@ mod tests {
         let topology = Topology::parse(STATE).unwrap();
         assert_eq!(topology.spare.len(), 1);
         assert!(topology.room(&"X".into()).is_err());
+    }
+
+    #[test]
+    fn a_speaker_outside_the_network_is_refused() {
+        use std::net::Ipv4Addr;
+        let v4 = |a, b, c, d| IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+        for address in [v4(10, 1, 2, 3), v4(172, 16, 0, 9), v4(192, 168, 1, 2), v4(169, 254, 1, 1)]
+        {
+            assert!(is_local(address, false), "{address}");
+        }
+        assert!(!is_local(v4(127, 0, 0, 1), false) && is_local(v4(127, 0, 0, 1), true));
+        for address in [v4(93, 184, 216, 34), v4(172, 32, 0, 1), v4(100, 64, 0, 1), v4(0, 0, 0, 0)]
+        {
+            assert!(!is_local(address, true), "{address}");
+        }
+        // The addresses in `STATE` belong to nobody's home.
+        assert!(Topology::parse(STATE).unwrap().on_this_network().is_err());
     }
 
     #[test]

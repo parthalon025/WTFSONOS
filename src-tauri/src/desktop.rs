@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager, Runtime, async_runtime};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use windows::{
+    UI::ViewManagement::UISettings,
     Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     core::{HSTRING, w},
 };
@@ -33,6 +34,8 @@ pub trait Desktop: Send + Sync {
     fn set_media_keys(&self, on: bool) -> Result<()>;
     /// Updates the tray and the media panel. Called after every read of the speakers.
     fn show(&self, playing: Option<&NowPlaying>, tooltip: &str);
+    /// The Windows setting "Text size", from 1 to 2.25.
+    fn text_scale(&self) -> f64;
     /// Opens an address of ours in the browser.
     fn open(&self, address: &'static str) -> Result<()>;
 }
@@ -192,6 +195,11 @@ impl<R: Runtime> Desktop for WindowsDesktop<R> {
                 self.load_art(playing);
             }
         }
+    }
+
+    fn text_scale(&self) -> f64 {
+        let scale = UISettings::new().and_then(|settings| settings.TextScaleFactor());
+        scale.unwrap_or(1.0).clamp(1.0, 2.25)
     }
 
     fn open(&self, address: &'static str) -> Result<()> {

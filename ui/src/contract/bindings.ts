@@ -153,7 +153,30 @@ export type Diagnostics = { checks: Array<DiagnosticCheck>,
 /**
  * The same facts as plain text, without addresses or ids, ready to copy.
  */
-report: string, };
+report: string, 
+/**
+ * The newest lines of the log, oldest first. They can name rooms, so they are not in the
+ * report.
+ */
+log: Array<string>, 
+/**
+ * A saved file is damaged, and `repair_saved_data` can start it again.
+ */
+repairable: boolean, };
+
+export type EntryChange = { 
+/**
+ * The list in the file, such as "mcpServers".
+ */
+place: string, 
+/**
+ * False when it is removed.
+ */
+added: boolean, 
+/**
+ * The whole entry, as it is written in the file.
+ */
+text: string, };
 
 export type ErrorKind = "notImplemented" | "noSpeakers" | "notFound" | "unreachable" | "upnpDisabled" | "notSupported" | "listChanged" | "serviceNotLinked" | "invalidInput" | "assistantNotAllowed" | "speakerError" | "storage" | "pcAudio" | "system";
 
@@ -173,13 +196,17 @@ nextStep: string, };
 /**
  * Pages WTFSONOS may open in the browser. No other address can be opened.
  */
-export type ExternalPage = "connectionSecurityHelp" | "sonosWebApp" | "projectPage" | "reportProblem";
+export type ExternalPage = "connectionSecurityHelp" | "sonosWebApp" | "projectPage" | "reportProblem" | "claudeConnectors";
 
 export type FileChange = { path: string, 
 /**
- * Null when the file does not exist yet.
+ * True when the file does not exist yet.
  */
-before: string | null, after: string, };
+newFile: boolean, 
+/**
+ * Only what changes. The rest of the file can hold keys of other servers.
+ */
+entries: Array<EntryChange>, };
 
 /**
  * Rooms playing together. A room on its own is a group of one.
@@ -272,20 +299,37 @@ export type LineIn = { name: string,
 level: number, connected: boolean | null, };
 
 /**
- * An AI client that can use the WTFSONOS MCP server.
+ * An AI client that can use MCP servers.
  */
-export type McpClient = { id: McpClientId, name: string, installed: boolean, connected: boolean, };
+export type McpClient = { id: McpClientId, name: string, installed: boolean, 
+/**
+ * It uses the WTFSONOS server on this PC.
+ */
+connected: boolean, 
+/**
+ * It uses Sonos 27mcp, through its settings file.
+ */
+sonosConnected: boolean, 
+/**
+ * False when servers on the web are added in the client's own account instead of a file.
+ */
+sonosByFile: boolean, };
 
 /**
  * Exactly what connecting or disconnecting a client would change.
  */
-export type McpClientChange = { client: McpClientId, connect: boolean, files: Array<FileChange>, 
+export type McpClientChange = { client: McpClientId, server: McpServer, connect: boolean, files: Array<FileChange>, 
 /**
  * Pass it to `apply_mcp_client_change`, which refuses if a file changed since the preview.
  */
 fingerprint: string, };
 
 export type McpClientId = "claudeCode" | "claudeDesktop" | "cursor" | "vsCode";
+
+/**
+ * A server that an AI client can be connected to.
+ */
+export type McpServer = "wtfsonos" | "sonos";
 
 export type MicrophoneState = "none" | "on" | "off";
 
@@ -303,7 +347,12 @@ export type PcAudioRoute = { output: OutputId, room: RoomId,
 /**
  * Show the output in Windows under the room's name. The old name is kept for restore.
  */
-renameOutput: boolean, };
+renameOutput: boolean, 
+/**
+ * Take the room out of its group while it plays, and put it back afterwards. Otherwise the
+ * whole group plays.
+ */
+onlyThisRoom: boolean, };
 
 export type PcAudioState = { "kind": "off" } | { "kind": "waiting" } | { "kind": "starting", room: RoomId, } | { "kind": "streaming", room: RoomId, } | { "kind": "releasing", room: RoomId, seconds: number, } | { "kind": "failed", message: string, };
 
@@ -413,7 +462,7 @@ export type RoomId = string;
 /**
  * One setting to change.
  */
-export type SettingChange = { "setting": "theme", "value": Theme } | { "setting": "defaultRoom", "value": RoomId | null } | { "setting": "roomOrder", "value": Array<RoomId> } | { "setting": "pinnedRooms", "value": Array<RoomId> } | { "setting": "hiddenRooms", "value": Array<RoomId> } | { "setting": "volumeStep", "value": number } | { "setting": "startAtSignIn", "value": boolean } | { "setting": "mediaKeys", "value": boolean } | { "setting": "hotkeys", "value": Array<Hotkey> } | { "setting": "assistant", "value": AssistantSettings };
+export type SettingChange = { "setting": "theme", "value": Theme } | { "setting": "defaultRoom", "value": RoomId | null } | { "setting": "roomOrder", "value": Array<RoomId> } | { "setting": "pinnedRooms", "value": Array<RoomId> } | { "setting": "hiddenRooms", "value": Array<RoomId> } | { "setting": "volumeStep", "value": number } | { "setting": "startAtSignIn", "value": boolean } | { "setting": "mediaKeys", "value": boolean } | { "setting": "hotkeys", "value": Array<Hotkey> } | { "setting": "assistant", "value": AssistantSettings } | { "setting": "welcomed", "value": boolean };
 
 /**
  * Everything the user chose. Anything that touches Windows is off until chosen.
@@ -430,16 +479,21 @@ manualSpeakers: Array<string>, favoriteOrder: Array<ItemId>,
 /**
  * How far one key press or wheel step moves the volume, 1 to 10.
  */
-volumeStep: number, volumeLocks: { [key in RoomId]: number }, startAtSignIn: boolean, mediaKeys: boolean, hotkeys: Array<Hotkey>, pcAudioRoute: PcAudioRoute | null, assistant: AssistantSettings, };
+volumeStep: number, volumeLocks: { [key in RoomId]: number }, startAtSignIn: boolean, mediaKeys: boolean, hotkeys: Array<Hotkey>, pcAudioRoute: PcAudioRoute | null, assistant: AssistantSettings, 
+/**
+ * The three steps of the first start were finished or skipped.
+ */
+welcomed: boolean, };
 
 /**
  * What a pasted link points at.
  */
 export type ShareLink = { service: MusicService, kind: ItemKind, 
 /**
- * False when the service is not linked in the Sonos app, so the link cannot play.
+ * False when the Sonos system does not offer the service at all. True does not mean that
+ * somebody signed in to it: only playing shows that.
  */
-linked: boolean, };
+offered: boolean, };
 
 /**
  * Current sound settings. A null value means the room does not support it.
@@ -652,7 +706,7 @@ export interface Commands {
   get_library_status: { args: Record<string, never>; result: LibraryStatus };
   reindex_library: { args: Record<string, never>; result: null };
   remove_library_share: { args: { share: ItemId }; result: null };
-  /** Recognise a Spotify, Apple Music, TIDAL or Deezer link. */
+  /** Recognize a Spotify, Apple Music, TIDAL or Deezer link. */
   inspect_share_link: { args: { url: string }; result: ShareLink };
   play_share_link: { args: { room: RoomId; url: string; mode: PlayMode }; result: null };
   /** Newest first. */
@@ -684,18 +738,23 @@ export interface Commands {
   get_pc_audio: { args: Record<string, never>; result: PcAudioStatus };
   /** Tie a Windows output to a room. Null undoes it and restores the output's name. */
   set_pc_audio_route: { args: { route: PcAudioRoute | null }; result: PcAudioStatus };
-  /** Send what the PC plays now to a room, without a spare output. */
-  send_pc_sound: { args: { room: RoomId }; result: PcAudioStatus };
+  /**
+   * Send what the PC plays now to a room, without a spare output. The rooms grouped
+   * with it play too, unless `only_this_room` takes it out of its group meanwhile.
+   */
+  send_pc_sound: { args: { room: RoomId; onlyThisRoom: boolean }; result: PcAudioStatus };
   stop_pc_sound: { args: Record<string, never>; result: PcAudioStatus };
   list_mcp_clients: { args: Record<string, never>; result: Array<McpClient> };
   /** Show what would change. Nothing is written. */
-  preview_mcp_client_change: { args: { client: McpClientId; connect: boolean }; result: McpClientChange };
-  apply_mcp_client_change: { args: { client: McpClientId; connect: boolean; fingerprint: string }; result: McpClient };
+  preview_mcp_client_change: { args: { client: McpClientId; server: McpServer; connect: boolean }; result: McpClientChange };
+  apply_mcp_client_change: { args: { client: McpClientId; server: McpServer; connect: boolean; fingerprint: string }; result: McpClient };
   show_window: { args: { window: AppWindow }; result: null };
   hide_window: { args: { window: AppWindow }; result: null };
   quit_app: { args: Record<string, never>; result: null };
   get_app_info: { args: Record<string, never>; result: AppInfo };
   get_diagnostics: { args: Record<string, never>; result: Diagnostics };
+  /** Start damaged files again from their defaults. The damaged ones are set aside. */
+  repair_saved_data: { args: Record<string, never>; result: null };
   open_external_page: { args: { page: ExternalPage }; result: null };
 }
 
@@ -706,5 +765,6 @@ export interface Events {
   'content-changed': ContentChange;
   'settings-changed': Settings;
   'pc-audio-changed': PcAudioStatus;
+  'action-failed': ErrorReport;
   'navigate': AppPage;
 }

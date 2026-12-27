@@ -181,8 +181,8 @@ async fn offered(c: &SonosController, service: MusicService) -> Result<Vec<u32>>
 
 pub async fn inspect_share_link(c: &SonosController, url: String) -> Result<ShareLink> {
     let link = parse(&url)?;
-    let linked = !offered(c, link.service).await?.is_empty();
-    Ok(ShareLink { service: link.service, kind: kind(link.what), linked })
+    let offered = !offered(c, link.service).await?.is_empty();
+    Ok(ShareLink { service: link.service, kind: kind(link.what), offered })
 }
 
 pub async fn play_share_link(

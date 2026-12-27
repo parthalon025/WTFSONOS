@@ -23,6 +23,7 @@ function RoomTags({ room }: { room: Room }) {
       {note && <span className="tag">{note}</span>}
       {room.battery && (
         <span className="tag" title={room.battery.charging ? 'Charging' : 'On battery'}>
+          <span className="visually-hidden">Battery </span>
           {room.battery.percent}%{room.battery.charging ? ' charging' : ''}
         </span>
       )}
@@ -373,6 +374,10 @@ function Announce({ system }: { system: System }) {
               }}
             />
           </div>
+          <p className="muted small">
+            A message is played over the music, which then goes on. Windows may ask to let WTFSONOS on your
+            network, so that the speaker can fetch it. If you say no, everything else still works.
+          </p>
           <div className="row end">
             <Button type="submit" tone="primary" disabled={rooms.length === 0}>
               Announce

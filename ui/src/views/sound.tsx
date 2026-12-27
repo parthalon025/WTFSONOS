@@ -10,7 +10,7 @@ import { useApp, useLoad } from '../state';
 const signed = (value: number) => (value > 0 ? `+${value}` : String(value));
 
 const balanceWords = (value: number) =>
-  value === 0 ? 'Centre' : value < 0 ? `Left ${-value}` : `Right ${value}`;
+  value === 0 ? 'Center' : value < 0 ? `Left ${-value}` : `Right ${value}`;
 
 const CROSSOVERS = [0, 50, 60, 70, 80, 90, 100, 110];
 

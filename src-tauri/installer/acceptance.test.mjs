@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { collectClients, collectFiles, compare } from './acceptance.mjs';
+import { collectClients, collectFiles, compare, compareUpgrade } from './acceptance.mjs';
 
 let root;
 let folders;
@@ -113,6 +113,20 @@ test('every kind of difference fails', () => {
     'missing section',
     'missing section',
   ]);
+});
+
+test('an update that loses the startup entry or an assistant fails, and a new version passes', () => {
+  const version = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WTFSONOS | DisplayVersion';
+  const with_ = (registry, assistants) => snapshot({ registry, assistants, outputs: { a: 'Boathouse' }, defaultOutput: {} });
+  const before = with_({ [run]: 'x', [version]: '0.1.0' }, { 'mcp.json  > wtfsonos': '1' });
+  const good = with_({ [run]: 'x', [version]: '0.2.0' }, { 'mcp.json  > wtfsonos': '1' });
+  assert.deepEqual(compareUpgrade(before, good), []);
+  const bad = with_({ [version]: '0.2.0' }, {});
+  assert.deepEqual(
+    compareUpgrade(before, bad).map((d) => `${d.change} ${d.section}`),
+    ['removed assistants', 'removed startup'],
+  );
+  assert.equal(compareUpgrade(before, snapshot({}))[0].change, 'missing section');
 });
 
 test('records Windows keeps about every program are ignored, and firewall rules only when silent', () => {

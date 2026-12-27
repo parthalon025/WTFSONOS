@@ -294,7 +294,7 @@ input[type='radio'] {
   .button[aria-pressed='true'],
   .button.primary,
   .segments label:has(:checked),
-  [aria-current] {
+  button[aria-current] {
     forced-color-adjust: none;
     border-color: Highlight;
     background: Highlight;

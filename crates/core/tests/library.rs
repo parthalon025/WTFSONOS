@@ -404,7 +404,7 @@ async fn a_share_link_plays_when_its_service_is_linked() {
     let spotify = "https://open.spotify.com/track/4uLU6hMC?si=1";
     let link = s.c.inspect_share_link(spotify.into()).await.unwrap();
     let expected =
-        ShareLink { service: MusicService::Spotify, kind: ItemKind::Track, linked: true };
+        ShareLink { service: MusicService::Spotify, kind: ItemKind::Track, offered: true };
     assert_eq!(link, expected);
 
     s.c.play_share_link(s.room(BOATHOUSE), spotify.into(), PlayMode::Replace).await.unwrap();
@@ -418,7 +418,7 @@ async fn a_share_link_plays_when_its_service_is_linked() {
 async fn a_share_link_of_a_service_that_is_not_linked_says_so() {
     let s = setup().await;
     let apple = "https://music.apple.com/us/album/name/217502930";
-    assert!(!s.c.inspect_share_link(apple.into()).await.unwrap().linked);
+    assert!(!s.c.inspect_share_link(apple.into()).await.unwrap().offered);
     let played = s.c.play_share_link(s.room(WORKSHOP), apple.into(), PlayMode::Replace).await;
     let not_linked = |name: &str| Error::ServiceNotLinked { service: name.to_owned() };
     assert_eq!(played, Err(not_linked("Apple Music")));
@@ -509,6 +509,33 @@ async fn an_assistants_alarm_is_capped() {
     let s = setup_as(Caller::Assistant).await;
     let loud = AlarmSettings { volume: 95, ..alarm(s.room(WORKSHOP)) };
     assert_eq!(s.c.create_alarm(loud).await.unwrap().settings.volume, 60);
+}
+
+#[tokio::test]
+async fn an_assistant_keeps_the_level_a_person_gave_an_alarm() {
+    let s = setup_as(Caller::Assistant).await;
+    let loud = s.c.create_alarm(alarm(s.room(WORKSHOP))).await.unwrap();
+    s.fake.state().alarms.iter_mut().for_each(|a| {
+        a.fields.insert("Volume".to_owned(), "85".to_owned());
+    });
+    let volume = async || {
+        let alarms = s.c.list_alarms().await.unwrap();
+        alarms.into_iter().find(|a| a.id == loud.id).unwrap().settings.volume
+    };
+    s.c.set_alarm_enabled(loud.id.clone(), false).await.unwrap();
+    assert_eq!(volume().await, 85);
+
+    let settings = AlarmSettings { volume: 85, ..alarm(s.room(WORKSHOP)) };
+    let later = AlarmSettings { time: "09:15".into(), ..settings.clone() };
+    s.c.update_alarm(loud.id.clone(), later).await.unwrap();
+    assert_eq!(volume().await, 85);
+    // The level is not a pass to another room or another level.
+    let moved = AlarmSettings { room: s.room(BOATHOUSE), ..settings.clone() };
+    s.c.update_alarm(loud.id.clone(), moved).await.unwrap();
+    assert_eq!(volume().await, 60);
+    let louder = AlarmSettings { volume: 90, ..settings };
+    s.c.update_alarm(loud.id.clone(), louder).await.unwrap();
+    assert_eq!(volume().await, 60);
 }
 
 #[tokio::test]
@@ -703,8 +730,8 @@ async fn an_assistants_announcement_is_capped() {
     let s = setup_as(Caller::Assistant).await;
     s.fake.state().primary_mut(BOATHOUSE).volume = 80;
     s.announce(&[BOATHOUSE], None).await.unwrap();
-    assert!(s.set_volumes(BOATHOUSE).iter().all(|v| v == "60"));
-    assert!(s.fake.state().primary(BOATHOUSE).volume <= 60);
+    assert_eq!(s.set_volumes(BOATHOUSE), ["60", "80"], "a person had set the 80");
+    assert_eq!(s.fake.state().primary(BOATHOUSE).volume, 80);
 }
 
 #[tokio::test]
@@ -811,4 +838,31 @@ async fn a_preset_is_captured_and_applied() {
     assert_eq!(s.fake.state().primary(BOATHOUSE).bass, 4);
     assert!(s.uri(WORKSHOP).starts_with("x-rincon-mp3radio:"));
     assert_eq!(s.at(WORKSHOP).1, "PLAYING");
+}
+
+#[tokio::test]
+async fn a_draft_preset_needs_no_name_until_it_is_saved() {
+    let s = setup().await;
+    let draft = s.c.capture_preset(s.room(WORKSHOP), String::new()).await.unwrap();
+    assert_eq!((draft.name.as_str(), draft.rooms.len()), ("", 1));
+    assert!(!draft.rooms[0].sound.is_empty());
+    let unnamed = s.c.save_preset(None, draft.clone()).await;
+    assert!(matches!(unnamed, Err(Error::InvalidInput(_))));
+    s.c.save_preset(None, PresetContents { name: "Kitchen".into(), ..draft }).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_preset_takes_a_room_out_of_another_group_without_stopping_it() {
+    let s = setup().await;
+    s.fake.state().group(&[WORKSHOP, GREENHOUSE]);
+    s.c.play(s.room(WORKSHOP)).await.unwrap();
+    let before = s.fake.state().primary(WORKSHOP).transport.clone();
+    let rooms = vec![in_preset(s.room(GREENHOUSE), None), in_preset(s.room(BOATHOUSE), None)];
+    let saved = s.c.save_preset(None, preset(rooms)).await.unwrap();
+    s.c.apply_preset(saved.id).await.unwrap();
+
+    assert_eq!(s.fake.state().primary(WORKSHOP).transport, before);
+    assert_eq!(s.queue(WORKSHOP), TRACKS);
+    assert_eq!(s.fake.state().grouped_with(WORKSHOP), [WORKSHOP]);
+    assert_eq!(s.fake.state().grouped_with(GREENHOUSE), [GREENHOUSE, BOATHOUSE]);
 }

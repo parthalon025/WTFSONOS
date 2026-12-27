@@ -2,8 +2,8 @@
 
 use wtfsonos_core::{
     Error, Result,
-    store::{PcAudioRestore, RenamedOutput, Store},
-    types::OutputId,
+    store::{PcAudioRestore, RenamedOutput, Store, TakenRoom},
+    types::{OutputId, RoomId},
 };
 
 use crate::{devices::Devices, speaker::Speaker};
@@ -81,14 +81,20 @@ pub(crate) async fn everything(
 ) -> Result<()> {
     let name = restore_name(devices, store);
     let default_output = restore_default_output(devices, store);
-    let playback = async {
-        if let Some(playback) = store.read::<PcAudioRestore>()?.playback {
-            speaker.give_back(playback, true).await?;
-            forget(store, |saved| saved.playback = None)?;
+    let rooms = async {
+        let mut outcome = Ok(());
+        for taken in store.read::<PcAudioRestore>()?.rooms {
+            let taken = TakenRoom { quietly: true, ..taken };
+            let given = speaker.give_back(&taken).await;
+            outcome = outcome.and(given.and_then(|()| forget_room(store, &taken.before.room)));
         }
-        Ok(())
+        outcome
     };
-    name.and(default_output).and(playback.await)
+    name.and(default_output).and(rooms.await)
+}
+
+pub(crate) fn forget_room(store: &Store, room: &RoomId) -> Result<()> {
+    forget(store, |saved| saved.rooms.retain(|taken| taken.before.room != *room))
 }
 
 pub(crate) fn forget(store: &Store, change: impl FnOnce(&mut PcAudioRestore)) -> Result<()> {
@@ -102,7 +108,9 @@ pub(crate) fn forget(store: &Store, change: impl FnOnce(&mut PcAudioRestore)) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{FakeDevices, FakeRoom, MUSIC, OUR_OLD_STREAM, SPARE, SPEAKERS, store};
+    use crate::testing::{
+        FakeDevices, FakeRoom, MUSIC, OUR_OLD_STREAM, SPARE, SPEAKERS, store, taken,
+    };
 
     #[test]
     fn the_first_name_is_restored_after_several_renames() {
@@ -172,7 +180,7 @@ mod tests {
         rename_output(&devices, &store, &SPARE.into(), "Boathouse").unwrap();
         forget(&store, |saved| {
             saved.previous_default_output = Some(SPARE.into());
-            saved.playback = Some(before);
+            saved.rooms = vec![taken(before)];
         })
         .unwrap();
         room.change(|r| r.uri = OUR_OLD_STREAM.to_owned());
@@ -203,11 +211,11 @@ mod tests {
         let room = FakeRoom::playing(MUSIC);
         let speaker = Speaker(room.commands());
         let before = speaker.now(&room.id()).await.unwrap();
-        forget(&store, |saved| saved.playback = Some(before)).unwrap();
+        forget(&store, |saved| saved.rooms = vec![taken(before)]).unwrap();
         rename_output(&devices, &store, &SPARE.into(), "Boathouse").unwrap();
         room.change(|r| r.offline = true);
         assert!(everything(&devices, &speaker, &store).await.is_err());
         assert_eq!(devices.name_of(SPARE), "Digital Output");
-        assert!(store.read::<PcAudioRestore>().unwrap().playback.is_some());
+        assert_eq!(store.read::<PcAudioRestore>().unwrap().rooms.len(), 1);
     }
 }

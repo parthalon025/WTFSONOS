@@ -18,7 +18,17 @@ import {
 import { sortRooms } from './format';
 
 export type ViewId =
-  'rooms' | 'playing' | 'queue' | 'music' | 'sound' | 'alarms' | 'presets' | 'pc' | 'settings' | 'more';
+  | 'rooms'
+  | 'playing'
+  | 'queue'
+  | 'music'
+  | 'sound'
+  | 'alarms'
+  | 'presets'
+  | 'pc'
+  | 'settings'
+  | 'more'
+  | 'welcome';
 
 /** Runs a command and shows its error. Null means it failed. */
 export type Run = <K extends CommandName>(
@@ -62,7 +72,10 @@ export function useApp(): AppState {
 const ROOM_KEY = 'wtfs.room';
 const SAID_MS = 5000;
 
-/** Storage can be unavailable. Remembering the room is a convenience only. */
+/**
+ * The room a person picked in any window, until the app ends or the default room changes. Storage is
+ * how the windows tell each other. It can be unavailable: this is a convenience only.
+ */
 function recall(): RoomId | null {
   try {
     return window.localStorage.getItem(ROOM_KEY);
@@ -71,11 +84,12 @@ function recall(): RoomId | null {
   }
 }
 
-function remember(room: RoomId): void {
+function remember(room: RoomId | null): void {
   try {
-    window.localStorage.setItem(ROOM_KEY, room);
+    if (room === null) window.localStorage.removeItem(ROOM_KEY);
+    else window.localStorage.setItem(ROOM_KEY, room);
   } catch {
-    // Not kept for next time.
+    // The other windows keep their own room.
   }
 }
 
@@ -92,14 +106,18 @@ function chooseRoom(system: System, settings: Settings | null, picked: RoomId | 
   );
 }
 
-export function AppProvider({ children }: { children: ReactNode }) {
+/** `fresh` is set in the window that the app makes when it starts: there, no room is picked yet. */
+export function AppProvider({ fresh = false, children }: { fresh?: boolean; children: ReactNode }) {
   const backend = useBackend();
   const [system, setSystem] = useState<System | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [problem, setProblem] = useState<ErrorReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [firstRun, setFirstRun] = useState(false);
-  const [picked, setPicked] = useState(recall);
+  const [picked, setPicked] = useState(() => {
+    if (fresh) remember(null);
+    return recall();
+  });
   const [view, show] = useState<ViewId>('rooms');
   const [failure, setFailure] = useState<ErrorReport | null>(null);
   const [said, say] = useState('');
@@ -159,11 +177,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!report) void read('get_system');
       }),
       backend.on('settings-changed', setSettings),
+      backend.on('action-failed', setFailure),
       backend.on('navigate', show),
     ];
     void backend
       .call('get_settings')
-      .then(setSettings)
+      .then((loaded) => {
+        setSettings(loaded);
+        if (!loaded.welcomed) show('welcome');
+      })
       .catch((reason: unknown) => {
         setFailure(BackendError.from(reason).report);
       });
@@ -193,6 +215,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('storage', follow);
     };
   }, []);
+
+  // A new default room is a new wish. It wins over a room picked before.
+  const defaultRoom = settings?.defaultRoom;
+  const [lastDefault, setLastDefault] = useState(defaultRoom);
+  if (defaultRoom !== lastDefault) {
+    setLastDefault(defaultRoom);
+    if (lastDefault !== undefined) setPicked(null);
+  }
+  useEffect(() => {
+    if (picked === null) remember(null);
+  }, [picked]);
+
+  // Another window ended the first steps.
+  const welcomed = settings?.welcomed;
+  const [wasWelcomed, setWasWelcomed] = useState(welcomed);
+  if (welcomed !== wasWelcomed) {
+    setWasWelcomed(welcomed);
+    if (wasWelcomed === false && welcomed && view === 'welcome') show('rooms');
+  }
 
   const theme = settings?.theme;
   useEffect(() => {

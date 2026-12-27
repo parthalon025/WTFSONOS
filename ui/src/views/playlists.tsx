@@ -1,10 +1,11 @@
 // Sonos playlists: the list, and editing one.
 import { useState } from 'react';
 
-import { Button, IconButton, TextField } from '../components/controls';
+import { Button, IconButton, TextField, useRowFocus } from '../components/controls';
 import { Confirm, Empty, Loaded } from '../components/feedback';
 import { ItemRow } from '../components/ItemList';
 import { type CommandName, type Commands, type Item, type ItemPage, useBackend } from '../contract';
+import { rowKeys } from '../format';
 import { useApp, useLoad } from '../state';
 
 const PAGE = 100;
@@ -41,41 +42,61 @@ function NameForm({
 function Entries({ playlist, page, reload }: { playlist: Item; page: ItemPage; reload: () => void }) {
   const { run } = useApp();
   const { items, updateId, offset } = page;
-  const edit = async <K extends CommandName>(command: K, args: Commands[K]['args']) => {
+  const { list, focusAfter } = useRowFocus<HTMLUListElement>(updateId);
+  const keys = rowKeys(items);
+  const edit = async <K extends CommandName>(
+    command: K,
+    args: Commands[K]['args'],
+    focus: { index: number; action: string },
+  ) => {
+    focusAfter({ row: focus.index - offset, action: focus.action });
     const done = await run<CommandName>(command, args);
-    if (!done) reload();
+    if (done) return;
+    focusAfter(null);
+    reload();
   };
   return (
-    <ul className="list" aria-label={`Tracks in ${playlist.title}`}>
+    <ul className="list" aria-label={`Tracks in ${playlist.title}`} ref={list}>
       {items.map((item, i) => {
         const index = offset + i;
-        const move = (to: number) =>
-          void edit('move_in_playlist', { playlist: playlist.id, from: index, to, updateId });
+        const move = (to: number, action: string) =>
+          void edit(
+            'move_in_playlist',
+            { playlist: playlist.id, from: index, to, updateId },
+            { index: to, action },
+          );
         return (
           <ItemRow
-            key={`${item.id}/${index}`}
+            key={keys[i]}
             item={item}
             extra={
               <>
                 <IconButton
                   label={`Move ${item.title} up`}
                   icon="up"
+                  data-action="up"
                   disabled={index === 0}
                   onClick={() => {
-                    move(index - 1);
+                    move(index - 1, 'up');
                   }}
                 />
                 <IconButton
                   label={`Move ${item.title} down`}
                   icon="down"
+                  data-action="down"
                   disabled={index === page.total - 1}
                   onClick={() => {
-                    move(index + 1);
+                    move(index + 1, 'down');
                   }}
                 />
                 <Button
+                  data-action="remove"
                   onClick={() =>
-                    void edit('remove_from_playlist', { playlist: playlist.id, indexes: [index], updateId })
+                    void edit(
+                      'remove_from_playlist',
+                      { playlist: playlist.id, indexes: [index], updateId },
+                      { index, action: 'remove' },
+                    )
                   }
                 >
                   Remove from playlist
@@ -160,7 +181,7 @@ function Playlist({ playlist, back }: { playlist: Item; back: () => void }) {
             <Empty>This playlist is empty. Add music with “Add to playlist” on any track.</Empty>
           ) : (
             <>
-              <Entries key={page.updateId} playlist={shown} page={page} reload={tracks.reload} />
+              <Entries playlist={shown} page={page} reload={tracks.reload} />
               {page.items.length < page.total && (
                 <Button
                   onClick={() => {

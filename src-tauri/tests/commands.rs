@@ -98,11 +98,13 @@ async fn pc_sound_answers_the_interface() {
     let events = app.events("settings-changed");
     assert_eq!(app.invoke("list_audio_outputs", json!({})).unwrap()[1]["id"], "fake-2");
     let room = app.fake.room(WORKSHOP);
-    let route = json!({ "output": "fake-2", "room": room, "renameOutput": false });
+    let route =
+        json!({ "output": "fake-2", "room": room, "renameOutput": false, "onlyThisRoom": true });
     let status = app.invoke("set_pc_audio_route", json!({ "route": route })).unwrap();
     assert_eq!(status, json!({ "route": route, "state": { "kind": "waiting" } }));
     events.next(|_| true);
-    let status = app.invoke("send_pc_sound", json!({ "room": room })).unwrap();
+    let status =
+        app.invoke("send_pc_sound", json!({ "room": room, "onlyThisRoom": true })).unwrap();
     assert_eq!(status["state"], json!({ "kind": "streaming", "room": room }));
     let status = app.invoke("stop_pc_sound", json!({})).unwrap();
     assert_eq!(app.invoke("get_pc_audio", json!({})).unwrap(), status);
@@ -111,7 +113,13 @@ async fn pc_sound_answers_the_interface() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_our_own_pages_open_in_the_browser() {
     let app = start().await;
-    for page in ["connectionSecurityHelp", "sonosWebApp", "projectPage", "reportProblem"] {
+    for page in [
+        "connectionSecurityHelp",
+        "sonosWebApp",
+        "projectPage",
+        "reportProblem",
+        "claudeConnectors",
+    ] {
         assert_eq!(app.invoke("open_external_page", json!({ "page": page })), Ok(Value::Null));
     }
     let opened = app.desktop.take_calls();
@@ -141,6 +149,22 @@ async fn the_report_can_be_shared() {
             assert!(!report.contains(private.as_str()), "{private} in {report}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn damaged_settings_can_be_repaired_and_the_rooms_stay_visible() {
+    let app = start().await;
+    app.change("volumeStep", json!(7)).unwrap();
+    std::fs::write(app.store.folder().join("settings.json"), "{\"version\":1,").unwrap();
+    assert_eq!(app.invoke("get_settings", json!({})).unwrap_err()["kind"], "storage");
+    assert_eq!(app.invoke("get_system", json!({})).unwrap()["rooms"].as_array().unwrap().len(), 6);
+    let found = app.invoke("get_diagnostics", json!({})).unwrap();
+    assert_eq!(found["repairable"], true);
+
+    app.invoke("repair_saved_data", json!({})).unwrap();
+    assert_eq!(app.invoke("get_settings", json!({})).unwrap()["volumeStep"], 2);
+    assert!(app.store.folder().join("settings.json.damaged").exists());
+    assert_eq!(app.invoke("get_diagnostics", json!({})).unwrap()["repairable"], false);
 }
 
 #[tokio::test(flavor = "multi_thread")]

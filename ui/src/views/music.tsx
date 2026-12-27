@@ -1,7 +1,7 @@
 // Music: favorites, playlists, radio, the library, pasted links and what was played.
 import { useState } from 'react';
 
-import { Button, IconButton, TextField } from '../components/controls';
+import { Button, IconButton, TextField, useRowFocus } from '../components/controls';
 import { Confirm, Empty, Loaded, Notice } from '../components/feedback';
 import { ItemRow } from '../components/ItemList';
 import { type Item, type PlayMode, type ShareLink, useBackend } from '../contract';
@@ -14,18 +14,21 @@ function Favorites() {
   const backend = useBackend();
   const { run } = useApp();
   const favorites = useLoad('favorites', () => backend.call('list_favorites'), ['favorites']);
+  const order = favorites.data?.map((item) => item.id).join() ?? '';
+  const { list, focusAfter } = useRowFocus<HTMLUListElement>(order);
   const reorder = (items: Item[], from: number, to: number) => {
     const ids = items.map((item) => item.id);
     ids.splice(to, 0, ...ids.splice(from, 1));
+    focusAfter({ row: to, action: to < from ? 'up' : 'down' });
     void run('set_favorite_order', { items: ids });
   };
   return (
     <Loaded {...favorites}>
       {(items) =>
         items.length === 0 ? (
-          <Empty>No favorites yet. Add one with “Favorite” on any item.</Empty>
+          <Empty>No favorites yet. Add them in the Sonos app.</Empty>
         ) : (
-          <ul className="list" aria-label="Favorites">
+          <ul className="list" aria-label="Favorites" ref={list}>
             {items.map((item, index) => (
               <ItemRow
                 key={item.id}
@@ -35,6 +38,7 @@ function Favorites() {
                     <IconButton
                       label={`Move ${item.title} up`}
                       icon="up"
+                      data-action="up"
                       disabled={index === 0}
                       onClick={() => {
                         reorder(items, index, index - 1);
@@ -43,12 +47,18 @@ function Favorites() {
                     <IconButton
                       label={`Move ${item.title} down`}
                       icon="down"
+                      data-action="down"
                       disabled={index === items.length - 1}
                       onClick={() => {
                         reorder(items, index, index + 1);
                       }}
                     />
-                    <Button onClick={() => void run('remove_favorite', { item: item.id })}>
+                    <Button
+                      onClick={() => {
+                        focusAfter({ row: index, action: 'more' });
+                        void run('remove_favorite', { item: item.id });
+                      }}
+                    >
                       Remove from favorites
                     </Button>
                   </>
@@ -156,10 +166,11 @@ function PasteLink() {
         <Button type="submit">Check link</Button>
       </div>
       {link &&
-        (link.linked ? (
+        (link.offered ? (
           <div className="card" role="group" aria-label="Link">
             <p>
-              {SERVICE_NAMES[link.service]} {KIND_NAMES[link.kind].toLowerCase()}, ready for {where}.
+              This is a {SERVICE_NAMES[link.service]} {KIND_NAMES[link.kind].toLowerCase()}. It plays in{' '}
+              {where} if {SERVICE_NAMES[link.service]} is added in your Sonos app.
             </p>
             <div className="row">
               <Button tone="primary" icon="play" onClick={() => void play('replace', `Playing in ${where}.`)}>

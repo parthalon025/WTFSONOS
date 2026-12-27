@@ -37,6 +37,9 @@ macro_rules! define_controller {
             /// The room a room or group name or id stands for, from the groups as they are now.
             /// See `Topology::named`.
             async fn find_room(&self, target: &str) -> Result<RoomId>;
+            /// The rooms playing together with this one and itself, the leading one first. Only
+            /// the groups are read, so it answers at once.
+            async fn grouped_with(&self, room: RoomId) -> Result<Vec<RoomId>>;
             /// Work that follows every poll: hold locked volumes and record what was played.
             /// The poller passes the system it has just read.
             async fn maintain(&self, system: &System) -> Result<()>;
@@ -56,6 +59,10 @@ macro_rules! define_controller {
 
             async fn find_room(&self, target: &str) -> Result<RoomId> {
                 self.household.refresh().await?.named(target)
+            }
+            async fn grouped_with(&self, room: RoomId) -> Result<Vec<RoomId>> {
+                let topology = self.household.refresh().await?;
+                Ok(topology.group_of(&room)?.rooms.iter().map(|r| r.id.clone()).collect())
             }
             async fn maintain(&self, system: &System) -> Result<()> {
                 // Neither may stop the other.

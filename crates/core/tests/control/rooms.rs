@@ -459,9 +459,22 @@ async fn art_comes_only_from_known_speakers_and_only_images() {
         "https://cdn.example.com/a.png",
         "/status/batterystatus",
         "/getaa?a b",
+        "/img/../wifictrl?wifi=off",
+        "/img/%2e%2e/reboot",
+        "/img/..\\status/zp",
         "file:///c:/secrets",
     ] {
         assert_eq!(art(refused).await, Err(Error::ItemNotFound), "{refused}");
     }
     assert_eq!(s.fake.requests().len(), requests);
+}
+
+#[tokio::test]
+async fn damaged_settings_do_not_hide_the_rooms() {
+    let s = setup().await;
+    std::fs::write(s.store.folder().join("settings.json"), "{\"version\":1,\"the").unwrap();
+    assert_eq!(s.system().await.rooms.len(), 6);
+    let error = s.store.read::<Settings>().unwrap_err();
+    assert!(matches!(error, Error::DamagedData(_)));
+    assert!(error.next_step().contains("Repair saved data"));
 }

@@ -2,10 +2,12 @@
 import {
   type ButtonHTMLAttributes,
   type CSSProperties,
+  type KeyboardEvent,
   type ReactNode,
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -191,6 +193,33 @@ export function TextField({
   );
 }
 
+/**
+ * Keeps the keyboard in a list while its rows are edited: after the edit, focus goes to the same
+ * button of the row, wherever it is now. `version` changes when the edited list is there. The rows
+ * are the children of `list`, and their buttons have a `data-action`.
+ */
+export function useRowFocus<T extends HTMLElement>(version: string | number) {
+  const list = useRef<T>(null);
+  const wanted = useRef<{ row: number; action: string } | null>(null);
+  useLayoutEffect(() => {
+    const target = wanted.current;
+    const rows = list.current?.children;
+    if (!target || !rows) return;
+    wanted.current = null;
+    const row = rows[Math.min(target.row, rows.length - 1)];
+    const usable = [...(row?.querySelectorAll<HTMLButtonElement>('[data-action]:enabled') ?? [])];
+    const find = (action?: string) => usable.find((button) => button.dataset['action'] === action);
+    // At the end of the list the other direction is what is left.
+    const other = { up: 'down', down: 'up' }[target.action];
+    (find(target.action) ?? find(other) ?? usable[0])?.focus();
+  }, [version]);
+  /** Call it before the edit. Null forgets it, when the edit was refused. */
+  const focusAfter = (target: { row: number; action: string } | null) => {
+    wanted.current = target;
+  };
+  return { list, focusAfter };
+}
+
 /** How far a wheel turns before it counts as one step. */
 const WHEEL_NOTCH = 40;
 
@@ -281,6 +310,14 @@ export function Slider({
     return () => element?.removeEventListener('wheel', listen);
   }, []);
 
+  /** The arrow keys of a volume move by the step from the settings, as the wheel does. */
+  const press = (event: KeyboardEvent<HTMLInputElement>) => {
+    const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (step === undefined || direction === undefined) return;
+    event.preventDefault();
+    nudge(direction * wheelStep);
+  };
+
   const fill = ((shown - min) / (max - min)) * 100;
   const letGo = () => {
     setDragging(false);
@@ -316,6 +353,7 @@ export function Slider({
         onPointerUp={letGo}
         onPointerCancel={letGo}
         onBlur={letGo}
+        onKeyDown={press}
         onChange={(event) => {
           void set(Number(event.target.value));
         }}

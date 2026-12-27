@@ -31,9 +31,13 @@ pub async fn set_pc_audio_route<R: Runtime>(
     Ok(status)
 }
 
-pub async fn send_pc_sound<R: Runtime>(app: &AppHandle<R>, room: RoomId) -> Result<PcAudioStatus> {
+pub async fn send_pc_sound<R: Runtime>(
+    app: &AppHandle<R>,
+    room: RoomId,
+    only_this_room: bool,
+) -> Result<PcAudioStatus> {
     let sound = sound(app)?;
-    app.state::<AppState>().poller.during(sound.send_now(room)).await
+    app.state::<AppState>().poller.during(sound.send_now(room, only_this_room)).await
 }
 
 pub async fn stop_pc_sound<R: Runtime>(app: &AppHandle<R>) -> Result<PcAudioStatus> {

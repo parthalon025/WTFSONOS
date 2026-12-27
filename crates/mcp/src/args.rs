@@ -61,13 +61,17 @@ impl From<Repeat> for RepeatMode {
 pub struct Volume {
     /// A room or group name or id from list_system.
     pub target: String,
-    /// "room" (the default) changes one room, "group" every room playing with it.
+    /// "room" (the default) changes one room, "group" every room playing with it in proportion,
+    /// "level_group" sets every room of the group to the same level.
     pub scope: Option<Scope>,
     /// 0 to 100. Levels above the user's limit are lowered to it. Not with "delta".
     pub level: Option<u8>,
     /// Louder or quieter by this much. Not with "level".
     pub delta: Option<i8>,
     pub mute: Option<bool>,
+    /// True holds the room at "level", or at its volume now, while its group gets louder or quieter.
+    /// False lets it go. Only with scope "room".
+    pub hold: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
@@ -75,6 +79,7 @@ pub struct Volume {
 pub enum Scope {
     Room,
     Group,
+    LevelGroup,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -166,6 +171,8 @@ pub enum MusicSource {
     Playlists,
     Library,
     Radio,
+    /// What was played recently, newest first. Kept on the user's PC.
+    History,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -213,8 +220,11 @@ impl From<Category> for LibraryCategory {
 pub struct PlayItem {
     /// A room or group name or id from list_system.
     pub target: String,
-    /// An id from browse_music or get_queue.
-    pub item_id: String,
+    /// An id from browse_music or get_queue. Not with "link".
+    pub item_id: Option<String>,
+    /// A link to a song, album or playlist on Spotify, Apple Music, TIDAL or Deezer. It plays when
+    /// the service is added in the user's Sonos app.
+    pub link: Option<String>,
     /// "replace" (the default) empties the queue and plays now. "next" and "add" keep it.
     pub mode: Option<Mode>,
 }
@@ -367,18 +377,18 @@ pub enum Day {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ManagePlaylists {
     pub action: PlaylistAction,
-    /// For "add" and "reorder".
+    /// For "add", "reorder" and "rename".
     pub playlist_id: Option<String>,
-    /// For "create".
+    /// For "create", "rename" and "add_station".
     pub title: Option<String>,
-    /// For "add" and "add_favorite": an id from browse_music or get_queue.
+    /// For "add": an id from browse_music or get_queue.
     pub item_id: Option<String>,
     /// "reorder": the position to move from, counting from 1.
     pub from: Option<u32>,
     /// "reorder": the position to move to, counting from 1.
     pub to: Option<u32>,
-    /// "add_favorite" without item_id: save what this room is playing.
-    pub target: Option<String>,
+    /// "add_station": the public http or https address of the stream.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -387,15 +397,21 @@ pub enum PlaylistAction {
     Create,
     Add,
     Reorder,
-    AddFavorite,
+    Rename,
+    /// Save a radio station. Allowed together with play_url.
+    AddStation,
+    /// Make the speakers read the music library again.
+    ReindexLibrary,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DeleteSaved {
     #[serde(rename = "type")]
     pub kind: Saved,
-    /// The id from list_alarms or browse_music.
+    /// The id from list_alarms, browse_music or presets. For "playlist_track", the playlist's id.
     pub id: String,
+    /// "playlist_track": the position of the track, counting from 1.
+    pub position: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -403,7 +419,11 @@ pub struct DeleteSaved {
 pub enum Saved {
     Alarm,
     Playlist,
+    PlaylistTrack,
     Favorite,
+    RadioStation,
+    /// Also a saved group.
+    Preset,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -411,6 +431,12 @@ pub struct Presets {
     pub action: PresetAction,
     /// For "apply": the id or name of a preset.
     pub preset_id: Option<String>,
+    /// For "save": the room whose group is saved as it is now.
+    pub target: Option<String>,
+    /// For "save": what to call it.
+    pub name: Option<String>,
+    /// For "save": keep only the rooms and their volumes, without music and sound settings.
+    pub only_group: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -418,6 +444,7 @@ pub struct Presets {
 pub enum PresetAction {
     List,
     Apply,
+    Save,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -443,6 +470,9 @@ pub struct PcAudio {
     pub action: PcAudioAction,
     /// The room to send this PC's sound to, for "start".
     pub target: Option<String>,
+    /// For "start". Every room grouped with the target plays it too. True takes the target out of
+    /// its group while it plays, so that only that room does.
+    pub only_this_room: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -463,4 +493,28 @@ pub struct ConfigureRoom {
     pub status_light: Option<bool>,
     /// True locks the buttons on the speaker.
     pub touch_lock: Option<bool>,
+    /// What the room's line-in is called.
+    pub line_in_name: Option<String>,
+    /// How loud the device on the line-in is taken, 0 to 12.
+    pub line_in_level: Option<u8>,
+    /// What happens when the TV or the line-in of the room starts to play.
+    pub autoplay: Option<Autoplay>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct Autoplay {
+    pub source: AutoplayInput,
+    /// The room that starts to play it. Left out, autoplay is off.
+    pub room: Option<String>,
+    /// The volume to start at. Left out, the volume stays.
+    pub volume: Option<u8>,
+    /// Also play in the rooms grouped with that room.
+    pub include_grouped_rooms: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoplayInput {
+    Tv,
+    LineIn,
 }

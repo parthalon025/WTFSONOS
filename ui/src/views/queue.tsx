@@ -1,7 +1,7 @@
 // The queue of the chosen group: jump, reorder, remove, clear and save.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { Button, Check, IconButton, TextField } from '../components/controls';
+import { Button, Check, IconButton, TextField, useRowFocus } from '../components/controls';
 import { Confirm, Empty, Loaded } from '../components/feedback';
 import {
   type CommandName,
@@ -11,44 +11,70 @@ import {
   type System,
   useBackend,
 } from '../contract';
-import { duration, groupName } from '../format';
+import { duration, groupName, rowKeys } from '../format';
 import { useApp, useLoad } from '../state';
 
 const PAGE = 100;
 
 function Tracks({ group, page, reload }: { group: Group; page: ItemPage; reload: () => void }) {
   const { run } = useApp();
-  const [ticked, setTicked] = useState<number[]>([]);
   const room = group.coordinator;
   const { updateId, items } = page;
+  // Ticks name places in the list, so they end with it.
+  const [marks, setMarks] = useState<{ of: number; indexes: number[] }>({ of: updateId, indexes: [] });
+  const ticked = marks.of === updateId ? marks.indexes : [];
+  const setTicked = (indexes: number[]) => {
+    setMarks({ of: updateId, indexes });
+  };
+  const { list, focusAfter } = useRowFocus<HTMLOListElement>(updateId);
+  const keys = rowKeys(items);
   const current = group.playback.source.kind === 'queue' ? group.playback.queuePosition : null;
 
   /** An edit of a changed list is refused: read the list again. */
-  const edit = async <K extends CommandName>(command: K, args: Commands[K]['args']) => {
+  const edit = async <K extends CommandName>(
+    command: K,
+    args: Commands[K]['args'],
+    focus: { index: number; action: string },
+  ) => {
+    focusAfter({ row: focus.index - page.offset, action: focus.action });
     const done = await run<CommandName>(command, args);
+    if (done) return;
+    focusAfter(null);
     setTicked([]);
-    if (!done) reload();
+    reload();
   };
 
-  const move = (start: number, insertBefore: number) =>
-    void edit('move_in_queue', { room, start, count: 1, insertBefore, updateId });
+  const move = (start: number, by: 1 | -1) =>
+    void edit(
+      'move_in_queue',
+      { room, start, count: 1, insertBefore: by > 0 ? start + 2 : start - 1, updateId },
+      { index: start + by, action: by > 0 ? 'down' : 'up' },
+    );
 
   return (
     <>
       {ticked.length > 0 && (
         <div className="row">
           <span className="grow muted small">{ticked.length} selected</span>
-          <Button onClick={() => void edit('remove_from_queue', { room, indexes: ticked, updateId })}>
+          <Button
+            onClick={() =>
+              void edit(
+                'remove_from_queue',
+                { room, indexes: ticked, updateId },
+                { index: Math.min(...ticked), action: 'remove' },
+              )
+            }
+          >
             Remove selected
           </Button>
         </div>
       )}
-      <ol className="list" aria-label="Queue">
+      <ol className="list" aria-label="Queue" ref={list}>
         {items.map((item, i) => {
           const index = page.offset + i;
           const playing = current === index + 1;
           return (
-            <li key={`${item.id}/${index}`} className="item" aria-current={playing ? 'true' : undefined}>
+            <li key={keys[i]} className="item" aria-current={playing ? 'true' : undefined}>
               <Check
                 label={<span className="visually-hidden">Select {item.title}</span>}
                 checked={ticked.includes(index)}
@@ -71,23 +97,32 @@ function Tracks({ group, page, reload }: { group: Group; page: ItemPage; reload:
               <IconButton
                 label={`Move ${item.title} up`}
                 icon="up"
+                data-action="up"
                 disabled={index === 0}
                 onClick={() => {
-                  move(index, index - 1);
+                  move(index, -1);
                 }}
               />
               <IconButton
                 label={`Move ${item.title} down`}
                 icon="down"
+                data-action="down"
                 disabled={index === page.total - 1}
                 onClick={() => {
-                  move(index, index + 2);
+                  move(index, 1);
                 }}
               />
               <IconButton
                 label={`Remove ${item.title}`}
                 icon="trash"
-                onClick={() => void edit('remove_from_queue', { room, indexes: [index], updateId })}
+                data-action="remove"
+                onClick={() =>
+                  void edit(
+                    'remove_from_queue',
+                    { room, indexes: [index], updateId },
+                    { index, action: 'remove' },
+                  )
+                }
               />
             </li>
           );
@@ -110,11 +145,20 @@ function QueueOf({ group, system }: { group: Group; system: System }) {
   const total = queue.data?.total ?? 0;
   const name = groupName(group, system.rooms);
 
+  // Removing the last track removes the button that did it.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const empty = queue.data?.total === 0;
+  useEffect(() => {
+    if (empty && document.activeElement === document.body) heading.current?.focus();
+  }, [empty]);
+
   return (
     <div className="page">
       <div className="row">
         <div className="grow">
-          <h2>Queue</h2>
+          <h2 ref={heading} tabIndex={-1}>
+            Queue
+          </h2>
           <p className="muted small">
             {name}
             {queue.data ? ` · ${total} ${total === 1 ? 'track' : 'tracks'}` : ''}
@@ -174,7 +218,7 @@ function QueueOf({ group, system }: { group: Group; system: System }) {
             </div>
           ) : (
             <>
-              <Tracks key={page.updateId} group={group} page={page} reload={queue.reload} />
+              <Tracks group={group} page={page} reload={queue.reload} />
               {page.items.length < page.total && (
                 <Button
                   onClick={() => {

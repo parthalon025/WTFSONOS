@@ -66,12 +66,13 @@ pub trait PcAudio: Send + Sync {
     /// Ties an output to a room, from now on and after a restart. Streaming starts when Windows
     /// uses the output, and the speaker is released 60 seconds after it stops. `None` undoes it.
     ///
-    /// If the room is in a group, the whole group plays. When a person starts something else in the
+    /// If the room is in a group, the whole group plays, unless the route says `only_this_room`. When a person starts something else in the
     /// room, it stays theirs until the output is selected or used anew.
     async fn set_route(&self, route: Option<PcAudioRoute>) -> Result<PcAudioStatus>;
 
-    /// Streams the current default output to a room until `stop`. The PC keeps playing it too.
-    async fn send_now(&self, room: RoomId) -> Result<PcAudioStatus>;
+    /// Streams the current default output to a room until `stop`. The PC keeps playing it too. The
+    /// room's whole group plays, unless `only_this_room` takes it out of the group meanwhile.
+    async fn send_now(&self, room: RoomId, only_this_room: bool) -> Result<PcAudioStatus>;
 
     /// Stops streaming and puts back what the room was playing. A route stays set, and streams
     /// again when its output is selected or used anew. Call it before the app quits.
@@ -173,8 +174,8 @@ impl PcAudio for ThisPc {
     async fn set_route(&self, route: Option<PcAudioRoute>) -> Result<PcAudioStatus> {
         self.ask(|reply| Command::SetRoute(route, reply)).await
     }
-    async fn send_now(&self, room: RoomId) -> Result<PcAudioStatus> {
-        self.ask(|reply| Command::SendNow(room, reply)).await
+    async fn send_now(&self, room: RoomId, only_this_room: bool) -> Result<PcAudioStatus> {
+        self.ask(|reply| Command::SendNow(room, only_this_room, reply)).await
     }
     async fn stop(&self) -> Result<PcAudioStatus> {
         self.ask(Command::Stop).await

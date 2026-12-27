@@ -48,9 +48,15 @@ pub enum Error {
     BadResponse(String),
     #[error("WTFSONOS could not read or save its data: {0}.")]
     Storage(String),
+    /// A data file that cannot be read. `Store::reset` starts it again, after the user agrees.
+    #[error("The saved WTFSONOS data is damaged ({0}).")]
+    DamagedData(String),
     /// The data file was written by a newer version.
     #[error("Your WTFSONOS data was saved by a newer version of the app.")]
     NewerData,
+    /// Another announcement or PC sound would lose what the room goes back to.
+    #[error("The room is playing an announcement.")]
+    Announcing,
     #[error("Windows sound failed: {0}.")]
     PcAudio(String),
     /// Only another process, such as the MCP server, can see this.
@@ -72,13 +78,14 @@ impl Error {
             | Self::InvalidSeek
             | Self::PlayModeUnsupported
             | Self::UnsupportedFormat
+            | Self::Announcing
             | Self::NotSupported(_) => ErrorKind::NotSupported,
             Self::ListChanged => ErrorKind::ListChanged,
             Self::ServiceNotLinked { .. } => ErrorKind::ServiceNotLinked,
             Self::InvalidInput(_) => ErrorKind::InvalidInput,
             Self::AssistantNotAllowed(_) => ErrorKind::AssistantNotAllowed,
             Self::Refused { .. } | Self::BadResponse(_) => ErrorKind::SpeakerError,
-            Self::Storage(_) | Self::NewerData => ErrorKind::Storage,
+            Self::Storage(_) | Self::DamagedData(_) | Self::NewerData => ErrorKind::Storage,
             Self::PcAudio(_) | Self::AppNotRunning => ErrorKind::PcAudio,
             Self::System(_) => ErrorKind::System,
         }
@@ -109,6 +116,10 @@ impl Error {
                 "Try again. If it keeps happening, restart the speaker."
             }
             Self::Storage(_) => "Check that your disk is not full, then try again.",
+            Self::DamagedData(_) => {
+                "In WTFSONOS, open Settings, Diagnostics and choose Repair saved data."
+            }
+            Self::Announcing => "Try again in a moment.",
             Self::NewerData => "Install the latest version of WTFSONOS.",
             Self::PcAudio(_) => "Choose another output, or reconnect this one.",
             Self::AppNotRunning => "Start WTFSONOS, then try again.",

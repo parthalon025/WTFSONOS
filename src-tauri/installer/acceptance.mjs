@@ -2,11 +2,13 @@
 // again. Any difference fails.
 //
 //   node src-tauri/installer/acceptance.mjs run <setup.exe> [--silent]
+//   node src-tauri/installer/acceptance.mjs upgrade <old-setup.exe> <new-setup.exe>
 //   node src-tauri/installer/acceptance.mjs snapshot <file.json>
 //   node src-tauri/installer/acceptance.mjs compare <before.json> <after.json> [--silent]
 //
 // `run` installs and uninstalls the app for this user: run it by hand, on a PC that does not have
-// WTFSONOS. `--silent` uninstalls with /S, which cannot ask for the administrator that firewall
+// WTFSONOS. `upgrade` installs one version over another and checks that the startup entry, the
+// assistant connections and the sound outputs stay. It leaves the new version installed. `--silent` uninstalls with /S, which cannot ask for the administrator that firewall
 // rules need. The snapshot files name programs and sound outputs of this PC: do not publish them.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -47,6 +49,23 @@ export function compare(before, after, { silent = false } = {}) {
         return { change, section, item, before: was[item], after: is[item] };
       });
   });
+}
+
+/** What the user chose. An update must not change it. */
+export function compareUpgrade(before, after) {
+  const chosen = ({ sections }) => ({
+    sections: {
+      assistants: sections.assistants,
+      outputs: sections.outputs,
+      defaultOutput: sections.defaultOutput,
+      startup:
+        sections.registry &&
+        Object.fromEntries(
+          Object.entries(sections.registry).filter(([item]) => /\\(StartupApproved\\)?Run \| /i.test(item)),
+        ),
+    },
+  });
+  return compare(chosen(before), chosen(after));
 }
 
 function entries(folder) {
@@ -178,11 +197,46 @@ function report(differences) {
 
 const installed = () => spawnSync('reg.exe', ['query', UNINSTALL_KEY], { stdio: 'ignore' }).status === 0;
 
-async function run(setup, silent) {
-  if (!setup || !existsSync(setup)) throw new Error('Name the installer to test.');
-  if (installed()) throw new Error(`${PRODUCT} is installed. Uninstall it first: the test compares with a PC without it.`);
+function needInstallers(...setups) {
+  if (setups.some((setup) => !setup || !existsSync(setup))) throw new Error('Name the installer to test.');
+  if (installed()) throw new Error(`${PRODUCT} is installed. Uninstall it first: the test starts from a PC without it.`);
+}
+
+/** Saves the two snapshots of one test in a folder of their own. */
+function snapshotFolder() {
   const folder = mkdtempSync(path.join(os.tmpdir(), 'acceptance-'));
-  const save = (name, value) => writeFileSync(path.join(folder, name), JSON.stringify(value, null, 2));
+  return {
+    folder,
+    save: (name, value) => writeFileSync(path.join(folder, name), JSON.stringify(value, null, 2)),
+  };
+}
+
+async function upgrade(oldSetup, newSetup) {
+  needInstallers(oldSetup, newSetup);
+  const { folder, save } = snapshotFolder();
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  execFileSync(path.resolve(oldSetup), ['/S'], { stdio: 'inherit' });
+  await terminal.question(
+    [
+      `Installed the old version. Start ${PRODUCT} from the Start menu, turn on start at sign-in, name an`,
+      'output after a room and connect each AI client. Leave the app running. Then press Enter. ',
+    ].join('\n'),
+  );
+  const before = snapshot();
+  save('before.json', before);
+  console.log('The new installer opens now. Press its one button.');
+  execFileSync(path.resolve(newSetup), { stdio: 'inherit' });
+  await terminal.question(`Wait until ${PRODUCT} has opened again, then press Enter. `);
+  terminal.close();
+  const after = snapshot();
+  save('after.json', after);
+  console.log(`Snapshots: ${folder}\n`);
+  return report(compareUpgrade(before, after));
+}
+
+async function run(setup, silent) {
+  needInstallers(setup);
+  const { folder, save } = snapshotFolder();
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
 
   console.log('Recording this PC before the install...');
@@ -221,9 +275,10 @@ async function main() {
   const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
   if (command === 'snapshot' && first) writeFileSync(first, JSON.stringify(snapshot(), null, 2));
   else if (command === 'compare' && second) process.exitCode = report(compare(read(first), read(second), { silent }));
+  else if (command === 'upgrade') process.exitCode = await upgrade(first, second);
   else if (command === 'run') process.exitCode = await run(first, silent);
   else {
-    console.error('Usage: acceptance.mjs run <setup.exe> [--silent] | snapshot <file> | compare <before> <after> [--silent]');
+    console.error('Usage: acceptance.mjs run <setup.exe> [--silent] | upgrade <old> <new> | snapshot <file> | compare <before> <after> [--silent]');
     process.exitCode = 2;
   }
 }

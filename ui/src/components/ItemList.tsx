@@ -4,7 +4,7 @@ import { type ReactNode, useState } from 'react';
 import { type Item, type PlayMode, useBackend } from '../contract';
 import { KIND_NAMES, roomName } from '../format';
 import { useApp, useLoad } from '../state';
-import { Button, IconButton, Select } from './controls';
+import { Button, IconButton } from './controls';
 import { Art } from './playback';
 
 /** What an alarm or a preset can be set to play: favorites, playlists and stations. */
@@ -30,6 +30,7 @@ function More({ item, children }: { item: Item; children?: ReactNode }) {
   const backend = useBackend();
   const { run, say, room } = useApp();
   const playlists = useLoad('playlists', () => backend.call('list_playlists'), ['playlists']);
+  const [choosing, setChoosing] = useState(false);
 
   const enqueue = async (mode: PlayMode, done: string) => {
     if (room && (await run('play_item', { room: room.id, item: item.id, mode }))) say(done);
@@ -43,35 +44,37 @@ function More({ item, children }: { item: Item; children?: ReactNode }) {
           <Button onClick={() => void enqueue('add', `${item.title} added to the queue.`)}>
             Add to queue
           </Button>
-          <Button
-            onClick={() =>
-              void run('add_favorite', { item: item.id }).then((done) => {
-                if (done) say(`${item.title} added to favorites.`);
-              })
-            }
-          >
-            Favorite
-          </Button>
           {playlists.data && playlists.data.length > 0 && (
-            <Select
-              label={`Add ${item.title} to a playlist`}
-              hideLabel
-              value=""
-              options={[
-                ['', 'Add to playlist…'],
-                ...playlists.data.map((list) => [list.id, list.title] as const),
-              ]}
-              onChange={(playlist) => {
-                if (!playlist) return;
-                void run('add_to_playlist', { playlist, item: item.id }).then((done) => {
-                  if (done) say(`${item.title} added to the playlist.`);
-                });
+            // Not a select: the arrow keys change one at every press, and each would add the item.
+            <Button
+              aria-expanded={choosing}
+              onClick={() => {
+                setChoosing(!choosing);
               }}
-            />
+            >
+              Add to playlist
+            </Button>
           )}
         </>
       )}
       {children}
+      {choosing && (
+        <ul className="row choices" aria-label={`Add ${item.title} to`}>
+          {playlists.data?.map((playlist) => (
+            <li key={playlist.id}>
+              <Button
+                onClick={() =>
+                  void run('add_to_playlist', { playlist: playlist.id, item: item.id }).then((done) => {
+                    if (done) say(`${item.title} added to ${playlist.title}.`);
+                  })
+                }
+              >
+                {playlist.title}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -122,6 +125,7 @@ export function ItemRow({
           <IconButton
             label={`Play ${item.title} in ${where}`}
             icon="play"
+            data-action="play"
             onClick={() =>
               void run('play_item', { room: room.id, item: item.id, mode: 'replace' }).then((done) => {
                 if (done) say(`Playing ${item.title} in ${where}.`);
@@ -133,6 +137,7 @@ export function ItemRow({
           <IconButton
             label={`More for ${item.title}`}
             icon="more"
+            data-action="more"
             aria-expanded={open}
             onClick={() => {
               setOpen(!open);

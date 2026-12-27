@@ -477,6 +477,8 @@ pub struct PcAudioView {
     pub state: String,
     /// The room that plays or is about to.
     pub room: Option<String>,
+    /// Every room that plays it: those grouped with the room play it too.
+    pub heard_in: Vec<String>,
     /// The room a Windows output is tied to, if the user tied one.
     pub routed_room: Option<String>,
     pub seconds_until_release: Option<u32>,
@@ -484,7 +486,8 @@ pub struct PcAudioView {
 }
 
 impl PcAudioView {
-    pub fn new(status: &PcAudioStatus, names: &Names) -> Self {
+    pub fn new(status: &PcAudioStatus, system: &System) -> Self {
+        let names = Names::new(system);
         let (state, room, seconds, problem) = match &status.state {
             PcAudioState::Off => ("off", None, None, None),
             PcAudioState::Waiting => ("waiting", None, None, None),
@@ -495,9 +498,11 @@ impl PcAudioView {
             }
             PcAudioState::Failed { message } => ("failed", None, None, Some(clean(message))),
         };
+        let group = room.and_then(|r| system.groups.iter().find(|g| g.members.contains(r)));
         Self {
             state: state.to_owned(),
             room: room.map(|r| names.of(r)),
+            heard_in: group.map(|g| names.all(&g.members)).unwrap_or_default(),
             routed_room: status.route.as_ref().map(|r| names.of(&r.room)),
             seconds_until_release: seconds,
             problem,

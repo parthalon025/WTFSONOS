@@ -16,6 +16,10 @@ contract! {
         pub room: RoomId,
         /// Show the output in Windows under the room's name. The old name is kept for restore.
         pub rename_output: bool,
+        /// Take the room out of its group while it plays, and put it back afterwards. Otherwise the
+        /// whole group plays.
+        #[serde(default)]
+        pub only_this_room: bool,
     }
 
     #[derive(Default)]

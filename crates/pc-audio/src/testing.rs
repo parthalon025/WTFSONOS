@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use wtfsonos_core::{
     Error, Result,
-    store::Store,
+    store::{Store, TakenRoom},
     types::{AudioOutput, OutputId, PlaybackSnapshot, PlaybackState, RoomId},
 };
 
@@ -22,6 +22,12 @@ pub const SPEAKERS: &str = "speakers";
 pub const SPARE: &str = "spare";
 pub const MUSIC: &str = "x-rincon-mp3radio://radio.example.com/live";
 pub const OUR_OLD_STREAM: &str = "http://127.0.0.1:9/wtfsonos/pc-sound/0.wav";
+pub const CLIP: &str = "http://127.0.0.1:9/wtfsonos/clip/0.wav";
+
+/// A room that only its own speaker heard.
+pub fn taken(before: PlaybackSnapshot) -> TakenRoom {
+    TakenRoom { heard_in: vec![before.room.clone()], before, quietly: false }
+}
 
 pub fn store() -> (tempfile::TempDir, Store) {
     let folder = tempfile::tempdir().unwrap();
@@ -156,8 +162,12 @@ pub struct RoomState {
     /// Another room that leads the group. It plays and takes the same as this one.
     pub leader: Option<RoomId>,
     pub offline: bool,
+    /// The room is no longer in the household.
+    pub gone: bool,
     /// What `play_url` fails with.
     pub play_error: Option<Error>,
+    /// A source the speaker refuses to go back to.
+    pub refused_source: Option<&'static str>,
     /// Every change, in order.
     pub log: Vec<String>,
     /// Rooms that were told to play.
@@ -172,7 +182,9 @@ impl FakeRoom {
             volume: 20,
             leader: None,
             offline: false,
+            gone: false,
             play_error: None,
+            refused_source: None,
             log: Vec::new(),
             played_in: Vec::new(),
         })))
@@ -204,7 +216,13 @@ impl FakeRoom {
 
     fn online(&self) -> Result<MutexGuard<'_, RoomState>> {
         let state = lock(&self.0);
-        if state.offline { Err(Error::Unreachable) } else { Ok(state) }
+        if state.gone {
+            Err(Error::RoomNotFound)
+        } else if state.offline {
+            Err(Error::Unreachable)
+        } else {
+            Ok(state)
+        }
     }
 }
 
@@ -226,6 +244,14 @@ impl RoomCommands for FakeRoom {
     }
     async fn restore_playback(&self, playback: PlaybackSnapshot) -> Result<()> {
         let mut state = self.online()?;
+        if playback.coordinator != playback.room {
+            state.log.push("join".to_owned());
+            state.leader = Some(playback.coordinator);
+            return Ok(());
+        }
+        if state.refused_source.is_some_and(|source| source == playback.uri) {
+            return Err(Error::Refused { action: "SetAVTransportURI".to_owned(), code: 714 });
+        }
         state.log.push("restore".to_owned());
         (state.uri, state.state) = (playback.uri, playback.state);
         state.volume = playback.volume;
@@ -239,6 +265,17 @@ impl RoomCommands for FakeRoom {
         state.log.push("play".to_owned());
         state.played_in.push(room);
         (state.uri, state.state) = (url, PlaybackState::Playing);
+        Ok(())
+    }
+    async fn group(&self, room: &RoomId) -> Result<Vec<RoomId>> {
+        let state = self.online()?;
+        let leader = state.leader.iter().filter(|leader| *leader != room);
+        Ok(leader.chain([room]).cloned().collect())
+    }
+    async fn leave_group(&self, _: RoomId) -> Result<()> {
+        let mut state = self.online()?;
+        state.log.push("leave".to_owned());
+        state.leader = None;
         Ok(())
     }
     async fn address(&self, _: &RoomId) -> Result<IpAddr> {

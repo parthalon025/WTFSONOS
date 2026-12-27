@@ -8,10 +8,16 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use wtfsonos_core::{APP_ID, types::McpClientId};
-use wtfsonos_mcp::clients::{Clients, UserFolders};
+use wtfsonos_core::{
+    APP_ID,
+    types::{McpClientId, McpServer},
+};
+use wtfsonos_mcp::clients::{Clients, SONOS_URL, UserFolders};
 
 const PROGRAM: &str = r"C:\Program Files\WTFSONOS\wtfsonos.exe";
+
+const LOCAL: McpServer = McpServer::Wtfsonos;
+const SONOS: McpServer = McpServer::Sonos;
 
 const CLAUDE_CODE: McpClientId = McpClientId::ClaudeCode;
 const DESKTOP: McpClientId = McpClientId::ClaudeDesktop;
@@ -59,8 +65,8 @@ impl Pc {
     }
 
     fn change(&self, client: McpClientId, connect: bool) {
-        let preview = self.clients.preview(client, connect).unwrap();
-        let state = self.clients.apply(client, connect, &preview.fingerprint).unwrap();
+        let preview = self.clients.preview(client, LOCAL, connect).unwrap();
+        let state = self.clients.apply(client, LOCAL, connect, &preview.fingerprint).unwrap();
         assert_eq!(state.connected, connect, "{client:?}");
     }
 
@@ -115,9 +121,9 @@ fn nothing_installed_means_nothing_written() {
     let pc = pc();
     for client in pc.clients.list().unwrap() {
         assert!(!client.installed && !client.connected, "{client:?}");
-        let error = pc.clients.preview(client.id, true).unwrap_err();
+        let error = pc.clients.preview(client.id, LOCAL, true).unwrap_err();
         assert!(error.to_string().contains("was not found"), "{error}");
-        assert!(pc.clients.preview(client.id, false).unwrap().files.is_empty());
+        assert!(pc.clients.preview(client.id, LOCAL, false).unwrap().files.is_empty());
     }
     pc.clients.disconnect_all().unwrap();
     assert!(pc.files().is_empty());
@@ -131,18 +137,23 @@ fn every_client_connects_after_a_preview_and_disconnects() {
         let listed = pc.clients.list().unwrap().into_iter().find(|c| c.id == client).unwrap();
         assert!(listed.installed && !listed.connected, "{client:?}");
 
-        let preview = pc.clients.preview(client, true).unwrap();
+        let preview = pc.clients.preview(client, LOCAL, true).unwrap();
         assert!(pc.files().is_empty(), "a preview writes nothing");
         assert_eq!(preview.files.len(), 1, "{client:?}");
-        assert_eq!(preview.files[0].before, None);
+        assert!(preview.files[0].new_file);
+        let [entry] = &preview.files[0].entries[..] else { panic!("{preview:?}") };
+        assert_eq!((entry.place.as_str(), entry.added), (servers, true));
         assert_eq!(Path::new(&preview.files[0].path), pc.path(file));
 
-        pc.clients.apply(client, true, &preview.fingerprint).unwrap();
-        assert_eq!(pc.read(file), preview.files[0].after);
+        pc.clients.apply(client, LOCAL, true, &preview.fingerprint).unwrap();
+        assert!(pc.read(file).contains(&entry.text), "{}", entry.text);
         let expected = if matches!(client, CLAUDE_CODE | VS_CODE) { ours_stdio() } else { ours() };
         assert_eq!(pc.json(file), json!({servers: {"wtfsonos": expected}}), "{client:?}");
         assert!(pc.connected(client));
-        assert!(pc.clients.preview(client, true).unwrap().files.is_empty(), "already connected");
+        assert!(
+            pc.clients.preview(client, LOCAL, true).unwrap().files.is_empty(),
+            "already connected"
+        );
 
         pc.change(client, false);
         assert_eq!(pc.json(file), json!({}), "{client:?}");
@@ -222,8 +233,8 @@ fn a_taken_name_is_not_overwritten() {
     let pc = pc();
     let taken = r#"{"mcpServers":{"wtfsonos":{"command":"D:/Tools/wtfsonos.exe"}}}"#;
     pc.write("home/.cursor/mcp.json", taken);
-    let error = pc.clients.preview(CURSOR, true).unwrap_err().to_string();
-    assert!(error.contains("already has an entry called wtfsonos"), "{error}");
+    let error = pc.clients.preview(CURSOR, LOCAL, true).unwrap_err().to_string();
+    assert!(error.contains("already has an entry called wtfsonos for something else"), "{error}");
     assert_eq!(pc.read("home/.cursor/mcp.json"), taken);
     assert!(!pc.connected(CURSOR));
 
@@ -239,15 +250,16 @@ fn a_taken_name_is_not_overwritten() {
 fn a_file_that_changed_since_the_preview_is_left_alone() {
     let pc = pc();
     pc.write("home/.cursor/mcp.json", "{}");
-    let preview = pc.clients.preview(CURSOR, true).unwrap();
+    let preview = pc.clients.preview(CURSOR, LOCAL, true).unwrap();
     pc.write("home/.cursor/mcp.json", r#"{"added":"meanwhile"}"#);
-    let error = pc.clients.apply(CURSOR, true, &preview.fingerprint).unwrap_err().to_string();
+    let error =
+        pc.clients.apply(CURSOR, LOCAL, true, &preview.fingerprint).unwrap_err().to_string();
     assert!(error.contains("changed since the preview"), "{error}");
     assert_eq!(pc.read("home/.cursor/mcp.json"), r#"{"added":"meanwhile"}"#);
     assert!(pc.backups().is_empty());
     // Nor does a preview of one change allow the other.
-    let connect = pc.clients.preview(CURSOR, true).unwrap();
-    assert!(pc.clients.apply(CURSOR, false, &connect.fingerprint).is_err());
+    let connect = pc.clients.preview(CURSOR, LOCAL, true).unwrap();
+    assert!(pc.clients.apply(CURSOR, LOCAL, false, &connect.fingerprint).is_err());
 }
 
 #[test]
@@ -255,7 +267,7 @@ fn a_damaged_file_is_never_written() {
     let pc = pc();
     let damaged = r#"{"mcpServers": {"#;
     pc.write("home/.cursor/mcp.json", damaged);
-    assert!(pc.clients.preview(CURSOR, true).is_err());
+    assert!(pc.clients.preview(CURSOR, LOCAL, true).is_err());
     assert_eq!(pc.clients.list().unwrap().len(), 4);
     // It does not name our program, so uninstall has nothing to do there.
     pc.clients.disconnect_all().unwrap();
@@ -270,7 +282,7 @@ fn a_damaged_file_is_never_written() {
 
     for root in ["[]", r#"{"mcpServers": []}"#] {
         pc.write("home/.cursor/mcp.json", root);
-        assert!(pc.clients.preview(CURSOR, true).is_err(), "{root}");
+        assert!(pc.clients.preview(CURSOR, LOCAL, true).is_err(), "{root}");
     }
 }
 
@@ -283,7 +295,7 @@ fn every_claude_desktop_settings_file_is_changed() {
     pc.write(classic, "{}");
     pc.write(store, "{}");
     pc.folder("roaming/Claude-3p");
-    let preview = pc.clients.preview(DESKTOP, true).unwrap();
+    let preview = pc.clients.preview(DESKTOP, LOCAL, true).unwrap();
     assert_eq!(preview.files.len(), 2, "only the files that exist");
     pc.connect(DESKTOP);
     for file in [classic, store] {
@@ -319,7 +331,7 @@ fn vs_code_profiles_are_cleaned_but_not_added_to() {
     pc.write(profile, &json!({"servers": {"mine": ours(), "x": {"url": "y"}}}).to_string());
     assert!(pc.connected(VS_CODE));
 
-    let preview = pc.clients.preview(VS_CODE, true).unwrap();
+    let preview = pc.clients.preview(VS_CODE, LOCAL, true).unwrap();
     assert_eq!(preview.files.len(), 2);
     pc.connect(VS_CODE);
     assert!(pc.path(insiders).is_file());
@@ -336,4 +348,91 @@ fn only_the_last_copies_are_kept() {
         pc.change(CURSOR, false);
     }
     assert_eq!(pc.backups().len(), 5);
+}
+
+#[test]
+fn a_preview_shows_no_key_of_another_server() {
+    let pc = pc();
+    let mut servers = json!({"other": {"command": "npx", "env": {"API_KEY": "hush"}}});
+    pc.write("home/.claude.json", &json!({"mcpServers": servers, "token": "hush"}).to_string());
+    let shown = format!("{:?}", pc.clients.preview(CLAUDE_CODE, LOCAL, true).unwrap());
+    assert!(shown.contains("wtfsonos.exe") && !shown.contains("hush"), "{shown}");
+
+    servers["wtfsonos"] = ours_stdio();
+    let projects = json!({"C:/work": {"mcpServers": {"mine": ours_stdio()}, "token": "hush"}});
+    let file = json!({"mcpServers": servers, "projects": projects, "token": "hush"});
+    pc.write("home/.claude.json", &serde_json::to_string_pretty(&file).unwrap());
+    let preview = pc.clients.preview(CLAUDE_CODE, LOCAL, false).unwrap();
+    let entries = &preview.files[0].entries;
+    let places: Vec<_> = entries.iter().map(|e| (e.place.as_str(), e.added)).collect();
+    assert_eq!(places, [("mcpServers", false), ("projects, C:/work, mcpServers", false)]);
+    assert!(!format!("{preview:?}").contains("hush"));
+}
+
+#[test]
+fn uninstalling_deletes_the_copies_of_the_settings_files() {
+    let pc = pc();
+    pc.write("home/.cursor/mcp.json", r#"{"mcpServers":{"a":{"env":{"KEY":"hush"}}}}"#);
+    pc.connect(CURSOR);
+    assert_eq!(pc.backups().len(), 1);
+    pc.clients.disconnect_all().unwrap();
+    assert!(!pc.path("roaming").join(APP_ID).join("backups").exists());
+
+    // While something is still connected, the copies are the way back.
+    pc.connect(CURSOR);
+    pc.write("home/.claude.json", "{\"wtfsonos.exe\"");
+    assert!(pc.clients.disconnect_all().is_err());
+    assert!(!pc.backups().is_empty());
+}
+
+#[test]
+fn the_sonos_server_is_added_and_removed_on_its_own() {
+    for (client, folder, file, servers) in CONFIGS.into_iter().filter(|c| c.0 != DESKTOP) {
+        let pc = pc();
+        pc.folder(folder);
+        pc.connect(client);
+        let change = |connect| {
+            let preview = pc.clients.preview(client, SONOS, connect).unwrap();
+            pc.clients.apply(client, SONOS, connect, &preview.fingerprint).unwrap()
+        };
+        let state = change(true);
+        assert!(state.connected && state.sonos_connected && state.sonos_by_file);
+        let entry = &pc.json(file)[servers]["sonos"];
+        assert_eq!(entry["url"], SONOS_URL);
+        assert_eq!(entry.get("type").is_some(), client != CURSOR, "{client:?}");
+
+        // Either one goes alone.
+        pc.change(client, false);
+        assert!(pc.json(file)[servers].get("wtfsonos").is_none());
+        assert_eq!(pc.json(file)[servers]["sonos"]["url"], SONOS_URL);
+        assert!(!change(false).sonos_connected);
+        assert_eq!(pc.json(file), json!({}));
+
+        change(true);
+        pc.clients.disconnect_all().unwrap();
+        assert!(!pc.path(file).exists(), "{client:?}: this app added it");
+    }
+}
+
+#[test]
+fn a_sonos_server_the_user_added_survives_an_uninstall() {
+    let pc = pc();
+    let mine = json!({"mcpServers": {"speakers": {"url": format!("{SONOS_URL}/")}}});
+    pc.write("home/.cursor/mcp.json", &mine.to_string());
+    let listed = pc.clients.list().unwrap().into_iter().find(|c| c.id == CURSOR).unwrap();
+    assert!(listed.sonos_connected && !listed.connected);
+    assert!(pc.clients.preview(CURSOR, SONOS, true).unwrap().files.is_empty());
+    pc.connect(CURSOR);
+    pc.clients.disconnect_all().unwrap();
+    assert_eq!(pc.json("home/.cursor/mcp.json"), mine);
+}
+
+#[test]
+fn claude_desktop_adds_the_sonos_server_in_the_account() {
+    let pc = pc();
+    pc.folder("roaming/Claude");
+    let listed = pc.clients.list().unwrap().into_iter().find(|c| c.id == DESKTOP).unwrap();
+    assert!(listed.installed && !listed.sonos_by_file);
+    assert!(pc.clients.preview(DESKTOP, SONOS, true).is_err());
+    assert!(pc.files().is_empty());
 }
