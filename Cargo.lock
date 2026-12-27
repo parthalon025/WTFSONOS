@@ -1874,6 +1874,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonc-parser"
+version = "0.34.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37d02357f104f0cb7ef2b2d8c18b814af0350311618e8741ffb201d834fcc3f7"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "jsonptr"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3940,6 +3949,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",
@@ -4996,6 +5006,7 @@ name = "wtfsonos-mcp"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "jsonc-parser",
  "rmcp",
  "schemars 1.2.3",
  "serde",

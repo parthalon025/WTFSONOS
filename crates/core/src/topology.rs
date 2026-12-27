@@ -70,6 +70,45 @@ impl Topology {
         self.groups.iter().find(|g| g.rooms.iter().any(|r| r.id == *id)).ok_or(Error::RoomNotFound)
     }
 
+    /// The room a person or an assistant names: a room's id or name, or a group's id or name,
+    /// which stands for its coordinator. A group's name is its rooms' names joined with " + ".
+    /// Names ignore case. It never reads `target` as an address.
+    pub fn named(&self, target: &str) -> Result<RoomId> {
+        let target = target.trim();
+        if let Some(room) = self.rooms().find(|r| r.id.as_str() == target) {
+            return Ok(room.id.clone());
+        }
+        if let Some(group) = self.groups.iter().find(|g| g.id.as_str() == target) {
+            return Ok(group.coordinator().id.clone());
+        }
+        let wanted = target.to_lowercase();
+        let mut rooms = self.rooms().filter(|r| r.name.to_lowercase() == wanted);
+        match (rooms.next(), rooms.next()) {
+            (Some(room), None) => return Ok(room.id.clone()),
+            (Some(_), Some(_)) => {
+                let message = "Two rooms share that name. Use the room's id.";
+                return Err(Error::InvalidInput(message.to_owned()));
+            }
+            _ => {}
+        }
+        let mut parts: Vec<_> = wanted.split(" + ").collect();
+        parts.sort_unstable();
+        let group = self.groups.iter().filter(|g| g.rooms.len() > 1).find(|g| {
+            let mut names: Vec<_> = g.rooms.iter().map(|r| r.name.to_lowercase()).collect();
+            names.sort_unstable();
+            names == parts
+        });
+        if let Some(group) = group {
+            return Ok(group.coordinator().id.clone());
+        }
+        let mut names: Vec<_> = self.rooms().map(|r| r.name.as_str()).collect();
+        names.sort_unstable();
+        Err(Error::InvalidInput(format!(
+            "No room or group has that name. The rooms are: {}.",
+            names.join(", ")
+        )))
+    }
+
     pub fn player(&self, id: &PlayerId) -> Result<&ZonePlayer> {
         self.players().find(|p| p.id == *id).ok_or(Error::RoomNotFound)
     }
