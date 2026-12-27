@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use wtfsonos_core::{
-    Controller, Error, ErrorKind, Result,
+    Controller, Error, Result,
     store::TakenRoom,
     types::{PlaybackSnapshot, PlaybackState, PlayerId, RoomId, System},
 };
@@ -149,13 +149,10 @@ impl Speaker {
                 if taken.quietly && saved.state != PlaybackState::Stopped {
                     saved.state = PlaybackState::Paused;
                 }
-                if let Err(error) = self.0.restore_playback(saved).await {
-                    if may_pass(&error) {
-                        return Err(error);
-                    }
-                    // Some sources, such as AirPlay, cannot be chosen from here.
-                    tracing::warn!("the room did not take its music back: {error}");
-                    self.clear(&taken.before.room).await?;
+                match self.0.restore_playback(saved).await {
+                    Err(error) if error.may_pass() => return Err(error),
+                    Err(error) => tracing::warn!("the room did not take its music back: {error}"),
+                    Ok(()) => {}
                 }
             }
             Playing::Nothing | Playing::Other => {}
@@ -191,12 +188,6 @@ pub(crate) fn queue_of(now: PlaybackSnapshot) -> PlaybackSnapshot {
         position_seconds: None,
         ..now
     }
-}
-
-/// Whether trying again later can help.
-pub(crate) fn may_pass(error: &Error) -> bool {
-    matches!(error, Error::RoomNotFound | Error::Announcing)
-        || matches!(error.kind(), ErrorKind::Unreachable | ErrorKind::UpnpDisabled)
 }
 
 #[cfg(test)]

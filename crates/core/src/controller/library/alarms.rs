@@ -219,7 +219,7 @@ async fn values(c: &SonosController, settings: &AlarmSettings) -> Result<[String
 }
 
 /// Creates the alarm when `id` is none, and otherwise replaces that one. Returns its id.
-/// `same_level` says that the level is the one the alarm already had there.
+/// `same_level` says that a person has set this level for this very alarm.
 async fn save(
     c: &SonosController,
     id: Option<&str>,
@@ -264,11 +264,12 @@ pub async fn update_alarm(
     let old = stored_alarm(c, id.as_str()).await?;
     let id = old.id;
     let values = values(c, &settings).await?;
-    // Only where a person had set this level: in the same rooms.
-    let same = |argument: &str| {
-        FIELDS.iter().position(|(a, _)| *a == argument).is_some_and(|i| old.values[i] == values[i])
-    };
-    let same_level = same("Volume") && same("RoomUUID") && same("IncludeLinkedZones");
+    // A person allowed this level for what sounds, where and when. Any other alarm is a new one, and
+    // the cap applies to it.
+    let same_level =
+        FIELDS.iter().zip(old.values.iter().zip(&values)).all(|((argument, _), (old, new))| {
+            old == new || ["Enabled", "Duration"].contains(argument)
+        });
     save(c, Some(&id), &values, same_level).await?;
     alarm(&stored_alarm(c, &id).await?)
 }

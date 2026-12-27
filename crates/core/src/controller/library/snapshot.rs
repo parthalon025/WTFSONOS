@@ -71,11 +71,15 @@ pub async fn capture_playback(c: &SonosController, room: RoomId) -> Result<Playb
     Ok(snapshot)
 }
 
-/// Every step is tried, and the first failure returned: one refusal must not leave the rest undone.
+/// Every step is tried: one refusal must not leave the rest undone. When the speaker does not take
+/// what it did before, its queue is loaded without playing, and `CannotGoBack` says so.
+///
+/// Of two failures the one of the source is returned, because it decides whether to try again: what
+/// the room has now may be an address of ours, and its next Play would fail without a word.
 pub async fn restore_playback(c: &SonosController, snapshot: PlaybackSnapshot) -> Result<()> {
     let levels = restore_levels(c, &snapshot).await;
     let source = restore_source(c, &snapshot).await;
-    levels.and(source)
+    source.and(levels)
 }
 
 /// Writes only what differs. The level was read from the speaker, so no cap applies to it.
@@ -106,12 +110,16 @@ async fn restore_source(c: &SonosController, snapshot: &PlaybackSnapshot) -> Res
         if group.coordinator().id == *lead || lead == room {
             return Ok(());
         }
-        return queue::set_source(c, to, &format!("x-rincon:{lead}"), "").await;
+        let joined = queue::set_source(c, to, &format!("x-rincon:{lead}"), "").await;
+        // In a group of others it hears what they play, and keeps no address of its own.
+        let alone = group.coordinator().id == *room;
+        return if alone { or_queue(c, room, joined).await } else { joined };
     }
 
     // A room that had nothing loaded goes back to its queue rather than keep what replaced it.
     let uri = if snapshot.uri.is_empty() { queue::queue_uri(room) } else { snapshot.uri.clone() };
-    queue::set_source(c, to, &uri, &snapshot.uri_metadata).await?;
+    let chosen = queue::set_source(c, to, &uri, &snapshot.uri_metadata).await;
+    or_queue(c, room, chosen).await?;
     // Only a queue has places to go back to: a stream carries on from now.
     if let Some(track) = snapshot.track {
         ignore_bad_position(queue::seek(c, to, "TRACK_NR", &track.to_string()).await)?;
@@ -124,6 +132,19 @@ async fn restore_source(c: &SonosController, snapshot: &PlaybackSnapshot) -> Res
         PlaybackState::Playing | PlaybackState::Transitioning => queue::start(c, to).await,
         // Pausing would take playing first, which would be heard.
         PlaybackState::Paused | PlaybackState::Stopped => Ok(()),
+    }
+}
+
+/// Loads the room's queue when the speaker refused its source: an AirPlay session, for example, can
+/// only be started by the device that sends it.
+async fn or_queue(c: &SonosController, room: &RoomId, chosen: Result<()>) -> Result<()> {
+    match chosen {
+        Err(error) if !error.may_pass() => {
+            tracing::warn!("a room did not take back what it was doing: {error}");
+            queue::set_source(c, To::Room(room), &queue::queue_uri(room), "").await?;
+            Err(Error::CannotGoBack)
+        }
+        other => other,
     }
 }
 

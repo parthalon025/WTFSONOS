@@ -49,7 +49,10 @@ pub(super) struct Page {
     pub update_id: u32,
 }
 
-/// Up to `count` children of `id`, from the 0-based `start`.
+/// Up to `count` children of `id`, from the 0-based `start`, in as many requests as that takes.
+///
+/// It keeps the update id of the first answer. If the list changes in between, an edit made with that
+/// id is refused, as with any list that is out of date.
 pub(super) async fn browse(
     c: &SonosController,
     to: To<'_>,
@@ -57,22 +60,31 @@ pub(super) async fn browse(
     start: u32,
     count: u32,
 ) -> Result<Page> {
-    let (start, count) = (start.to_string(), count.clamp(1, MAX_PAGE).to_string());
+    let count = count.max(1);
+    let mut page = answer(c, to, id, start, count).await?;
+    loop {
+        let got = u32::try_from(page.objects.len()).unwrap_or(u32::MAX);
+        let next = start.saturating_add(got);
+        if got >= count || next >= page.total {
+            return Ok(page);
+        }
+        let more = answer(c, to, id, next, count - got).await?;
+        if more.objects.is_empty() {
+            return Ok(page);
+        }
+        page.objects.extend(more.objects);
+    }
+}
+
+/// One answer of a speaker, which can hold less than was asked for.
+async fn answer(c: &SonosController, to: To<'_>, id: &str, start: u32, count: u32) -> Result<Page> {
+    let (start, count) = (start.to_string(), count.min(MAX_PAGE).to_string());
     request(c, to, id, "BrowseDirectChildren", &start, &count).await
 }
 
 /// Every child of a household list.
 pub(super) async fn browse_all(c: &SonosController, id: &str) -> Result<Vec<DidlObject>> {
-    let mut all = Vec::new();
-    loop {
-        let start = u32::try_from(all.len()).unwrap_or(u32::MAX);
-        let page = browse(c, To::Any, id, start, MAX_PAGE).await?;
-        let got = page.objects.len();
-        all.extend(page.objects);
-        if got == 0 || all.len() >= usize::try_from(page.total).unwrap_or(usize::MAX) {
-            return Ok(all);
-        }
-    }
+    Ok(browse(c, To::Any, id, 0, u32::MAX).await?.objects)
 }
 
 /// The object with this id among the children of a household list.

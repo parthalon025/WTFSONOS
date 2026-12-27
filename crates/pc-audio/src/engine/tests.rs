@@ -542,6 +542,45 @@ async fn a_route_is_saved_renames_the_output_and_can_be_undone() {
     assert_eq!(pc.saved(), PcAudioRestore::default());
 }
 
+/// After an uninstall that kept the settings: it gave the output its own name back.
+#[tokio::test(start_paused = true)]
+async fn an_output_that_lost_the_name_of_its_room_gets_it_again() {
+    let route = PcAudioRoute {
+        output: SPARE.into(),
+        room: FakeRoom::playing(MUSIC).id(),
+        rename_output: true,
+        only_this_room: false,
+    };
+    let (folder, store) = store();
+    set_saved_route(&store, Some(route.clone()));
+    let pc = run(folder, store, FakeRoom::playing(MUSIC)).await;
+    seconds(2).await;
+    assert_eq!(pc.devices.name_of(SPARE), "Boathouse");
+    let renamed = pc.saved().renamed_output.unwrap();
+    assert_eq!(renamed.original_name, "Digital Output", "saved, so that it can be undone");
+    pc.sound.set_route(None).await.unwrap();
+    assert_eq!(pc.devices.name_of(SPARE), "Digital Output");
+
+    // The room cannot be asked for its name yet.
+    let (folder, store) = self::store();
+    set_saved_route(&store, Some(route.clone()));
+    let room = FakeRoom::playing(MUSIC);
+    room.change(|r| r.offline = true);
+    let pc = run(folder, store, room).await;
+    seconds(2).await;
+    assert_eq!(pc.devices.name_of(SPARE), "Digital Output");
+    pc.room.change(|r| r.offline = false);
+    seconds(310).await;
+    assert_eq!(pc.devices.name_of(SPARE), "Boathouse");
+
+    // Nobody asked for a name.
+    let (folder, store) = self::store();
+    set_saved_route(&store, Some(PcAudioRoute { rename_output: false, ..route }));
+    let pc = run(folder, store, FakeRoom::playing(MUSIC)).await;
+    seconds(400).await;
+    assert_eq!(pc.devices.name_of(SPARE), "Digital Output");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_route_that_cannot_work_is_refused_and_changes_nothing() {
     let pc = without_route().await;

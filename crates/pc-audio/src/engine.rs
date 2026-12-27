@@ -16,7 +16,7 @@ use wtfsonos_core::{
 use crate::{
     devices::Devices,
     restore,
-    speaker::{Playing, Speaker, may_pass, queue_of},
+    speaker::{Playing, Speaker, queue_of},
     stream::{Stream, Streams},
 };
 
@@ -31,7 +31,8 @@ const SETTLE: Duration = Duration::from_secs(25);
 const FETCH: Duration = Duration::from_secs(12);
 /// How long to wait after a failure that may pass by itself.
 const RETRY: Duration = Duration::from_secs(15);
-/// How long to wait for a room that has left the household. It may come back, or never.
+/// How long to wait for a room that has left the household, or an output that was unplugged. It may
+/// come back, or never.
 const GONE: Duration = Duration::from_secs(300);
 /// An announcement is over about then.
 const CLIP: Duration = Duration::from_secs(3);
@@ -75,6 +76,9 @@ pub(crate) struct Engine {
     /// It is too late to start music again in the room of the last session. Only the source is put
     /// back.
     quietly: bool,
+    /// When to give the route's output its room's name again. An uninstall that keeps the settings
+    /// takes the name away and leaves the route.
+    rename_at: Option<Instant>,
 }
 
 /// What should play where.
@@ -132,7 +136,10 @@ impl Engine {
     ) -> Result<Self> {
         let route = store.read::<Settings>()?.pc_audio_route;
         // From a crash, or from closing the app while a room played. Hours may have passed.
-        let left_over = !store.read::<PcAudioRestore>()?.rooms.is_empty();
+        let saved = store.read::<PcAudioRestore>()?;
+        let nameless =
+            route.as_ref().is_some_and(|r| r.rename_output) && saved.renamed_output.is_none();
+        let left_over = !saved.rooms.is_empty();
         if left_over {
             restore::forget(&store, |saved| saved.rooms.iter_mut().for_each(|r| r.quietly = true))?;
         }
@@ -154,6 +161,7 @@ impl Engine {
             resuming: false,
             give_back_at: left_over.then_some(now),
             quietly: false,
+            rename_at: nameless.then_some(now),
         };
         engine.publish(now);
         Ok(engine)
@@ -235,6 +243,7 @@ impl Engine {
             _ => false,
         };
         self.route = route;
+        self.rename_at = None;
         self.hold = Hold::No;
         if !same_target {
             (self.selected, self.in_use, self.last_used) = (false, false, None);
@@ -310,8 +319,28 @@ impl Engine {
                 None => {}
             }
         }
+        if self.rename_at.is_some_and(|at| Instant::now() >= at) {
+            self.rename_again().await;
+        }
         self.last_tick = Instant::now();
         self.publish(self.last_tick);
+    }
+
+    /// Needs the name of the room, which may not be known before the network is there, and the output,
+    /// which may be unplugged.
+    async fn rename_again(&mut self) {
+        self.rename_at = None;
+        let Some(route) = &self.route else { return };
+        let renamed = match self.speaker.0.name(&route.room).await {
+            Ok(name) => {
+                restore::rename_output(self.devices.as_ref(), &self.store, &route.output, &name)
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = renamed {
+            tracing::warn!("the output did not get the name of its room again: {error}");
+            self.rename_at = Some(Instant::now() + GONE);
+        }
     }
 
     fn notice_sleep(&mut self) {
@@ -571,7 +600,7 @@ impl Engine {
             }
             taken.quietly |= self.quietly && except.is_none();
             match self.speaker.give_back(&taken).await {
-                Err(error) if may_pass(&error) => {
+                Err(error) if error.may_pass() => {
                     let wait = if error == Error::RoomNotFound { GONE } else { RETRY };
                     let at = Instant::now() + wait;
                     self.give_back_at = Some(self.give_back_at.map_or(at, |other| other.min(at)));

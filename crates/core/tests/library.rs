@@ -19,7 +19,7 @@ use wtfsonos_core::{
     store::Store,
     types::*,
 };
-use wtfsonos_fake::{FakeHousehold, Fault, Group as FakeGroup, rooms::*};
+use wtfsonos_fake::{Entry as FakeEntry, FakeHousehold, Fault, Group as FakeGroup, rooms::*};
 
 const CLIP: &str = "http://127.0.0.1:9/clip.wav";
 
@@ -488,6 +488,24 @@ async fn alarms_are_created_changed_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_list_longer_than_one_answer_is_read_to_the_end() {
+    let s = setup().await;
+    {
+        let mut state = s.fake.state();
+        let queue = &mut state.primary_mut(WORKSHOP).queue;
+        let track = queue[0].clone();
+        queue.clear();
+        queue.extend((1..=2300).map(|n| FakeEntry { title: format!("Long {n}"), ..track.clone() }));
+    }
+    let page = s.c.get_queue(s.room(WORKSHOP), 100, 2100).await.unwrap();
+    assert_eq!((page.offset, page.total, page.items.len()), (100, 2300, 2100));
+    assert_eq!(titles(&page.items[..1]), ["Long 101"]);
+    assert_eq!(titles(&page.items[2099..]), ["Long 2200"]);
+    let end = s.c.get_queue(s.room(WORKSHOP), 1200, 5000).await.unwrap();
+    assert_eq!((end.items.len(), end.items[1099].title.as_str()), (1100, "Long 2300"));
+}
+
+#[tokio::test]
 async fn an_impossible_alarm_is_not_sent() {
     let s = setup().await;
     let good = alarm(s.room(WORKSHOP));
@@ -526,16 +544,34 @@ async fn an_assistant_keeps_the_level_a_person_gave_an_alarm() {
     assert_eq!(volume().await, 85);
 
     let settings = AlarmSettings { volume: 85, ..alarm(s.room(WORKSHOP)) };
-    let later = AlarmSettings { time: "09:15".into(), ..settings.clone() };
-    s.c.update_alarm(loud.id.clone(), later).await.unwrap();
+    let shorter = AlarmSettings { duration_minutes: Some(20), ..settings };
+    s.c.update_alarm(loud.id.clone(), shorter).await.unwrap();
     assert_eq!(volume().await, 85);
-    // The level is not a pass to another room or another level.
-    let moved = AlarmSettings { room: s.room(BOATHOUSE), ..settings.clone() };
-    s.c.update_alarm(loud.id.clone(), moved).await.unwrap();
-    assert_eq!(volume().await, 60);
-    let louder = AlarmSettings { volume: 90, ..settings };
-    s.c.update_alarm(loud.id.clone(), louder).await.unwrap();
-    assert_eq!(volume().await, 60);
+}
+
+/// Otherwise an assistant could have any room play anything at that level a minute from now.
+#[tokio::test]
+async fn the_level_a_person_gave_an_alarm_is_no_pass_to_another_alarm() {
+    let s = setup_as(Caller::Assistant).await;
+    let loud = s.c.create_alarm(alarm(s.room(WORKSHOP))).await.unwrap();
+    let station = s.favorite().await.id;
+    let settings = AlarmSettings { volume: 85, ..alarm(s.room(WORKSHOP)) };
+    let changed = [
+        AlarmSettings { time: "09:15".into(), ..settings.clone() },
+        AlarmSettings { recurrence: Recurrence::Daily, ..settings.clone() },
+        AlarmSettings { item: Some(station), ..settings.clone() },
+        AlarmSettings { repeat: RepeatMode::All, ..settings.clone() },
+        AlarmSettings { room: s.room(BOATHOUSE), ..settings.clone() },
+        AlarmSettings { include_grouped_rooms: false, ..settings.clone() },
+        AlarmSettings { volume: 90, ..settings },
+    ];
+    let as_a_person_left_it = s.fake.state().alarms.clone();
+    for change in changed {
+        s.fake.state().alarms.clone_from(&as_a_person_left_it);
+        s.fake.state().alarms[0].fields.insert("Volume".to_owned(), "85".to_owned());
+        let saved = s.c.update_alarm(loud.id.clone(), change.clone()).await.unwrap();
+        assert_eq!(saved.settings.volume, 60, "{change:?}");
+    }
 }
 
 #[tokio::test]
@@ -732,6 +768,39 @@ async fn an_assistants_announcement_is_capped() {
     s.announce(&[BOATHOUSE], None).await.unwrap();
     assert_eq!(s.set_volumes(BOATHOUSE), ["60", "80"], "a person had set the 80");
     assert_eq!(s.fake.state().primary(BOATHOUSE).volume, 80);
+}
+
+#[tokio::test]
+async fn a_source_that_cannot_be_chosen_again_leaves_the_queue_and_not_the_clip() {
+    let s = setup().await;
+    // An AirPlay session: only the device that sends it can start it.
+    let airplay = "x-sonos-vli:RINCON_FAKE:1,airplay:abc";
+    {
+        let mut state = s.fake.state();
+        let transport = &mut state.primary_mut(WORKSHOP).transport;
+        (transport.uri, transport.state) = (airplay.to_owned(), "PLAYING");
+    }
+    assert_eq!(s.announce(&[WORKSHOP], Some(45)).await, Err(Error::CannotGoBack));
+    assert_eq!(s.given_clip(), [WORKSHOP]);
+    assert!(s.plays_queue(WORKSHOP), "{}", s.uri(WORKSHOP));
+    assert_eq!(s.at(WORKSHOP).1, "STOPPED", "nobody asked for the queue to play");
+    assert_eq!(s.fake.state().primary(WORKSHOP).volume, 20);
+}
+
+#[tokio::test]
+async fn a_group_that_cannot_be_joined_again_leaves_the_queue_and_not_the_clip() {
+    let s = setup().await;
+    let leader = s.room(WORKSHOP);
+    let refused = PlaybackSnapshot {
+        coordinator: leader.clone(),
+        ..s.c.capture_playback(s.room(BOATHOUSE)).await.unwrap()
+    };
+    s.fake.state().primary_mut(BOATHOUSE).transport.uri = CLIP.to_owned();
+    let fault = Fault::Refuses { action: "SetAVTransportURI", code: 800, times: 1 };
+    s.fake.break_room(BOATHOUSE, fault).await;
+    let restored = s.c.restore_playback(refused).await;
+    assert_eq!(restored, Err(Error::CannotGoBack), "{}", s.uri(BOATHOUSE));
+    assert!(s.plays_queue(BOATHOUSE), "{}", s.uri(BOATHOUSE));
 }
 
 #[tokio::test]

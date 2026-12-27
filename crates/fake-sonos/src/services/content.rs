@@ -81,6 +81,8 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
     }
 }
 
+const LONGEST_ANSWER: usize = 1000;
+
 fn browse(h: &Household, r: &Request) -> Answer {
     let id = r.need("ObjectID")?;
     let start: usize = r.number("StartingIndex")?;
@@ -103,8 +105,8 @@ fn browse(h: &Household, r: &Request) -> Answer {
             }
             let all = children(h, &r.player, id);
             let total = all.len();
-            // A real player reads 0 as "as many as possible".
-            let count = if count == 0 { total } else { count };
+            // A real player reads 0 as "as many as possible", and never returns more than this.
+            let count = if count == 0 { LONGEST_ANSWER } else { count.min(LONGEST_ANSWER) };
             (all.into_iter().skip(start).take(count).collect(), total)
         }
         _ => return Err(INVALID_ARGS),

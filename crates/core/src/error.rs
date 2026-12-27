@@ -57,6 +57,11 @@ pub enum Error {
     /// Another announcement or PC sound would lose what the room goes back to.
     #[error("The room is playing an announcement.")]
     Announcing,
+    /// After an announcement or PC sound. The room's queue is loaded in its place, not playing.
+    #[error(
+        "The room could not go back to what it was doing before, so its queue is ready instead."
+    )]
+    CannotGoBack,
     #[error("Windows sound failed: {0}.")]
     PcAudio(String),
     /// Only another process, such as the MCP server, can see this.
@@ -79,6 +84,7 @@ impl Error {
             | Self::PlayModeUnsupported
             | Self::UnsupportedFormat
             | Self::Announcing
+            | Self::CannotGoBack
             | Self::NotSupported(_) => ErrorKind::NotSupported,
             Self::ListChanged => ErrorKind::ListChanged,
             Self::ServiceNotLinked { .. } => ErrorKind::ServiceNotLinked,
@@ -120,11 +126,21 @@ impl Error {
                 "In WTFSONOS, open Settings, Diagnostics and choose Repair saved data."
             }
             Self::Announcing => "Try again in a moment.",
+            Self::CannotGoBack => {
+                "Start the music again where it came from, such as AirPlay, or group the room again."
+            }
             Self::NewerData => "Install the latest version of WTFSONOS.",
             Self::PcAudio(_) => "Choose another output, or reconnect this one.",
             Self::AppNotRunning => "Start WTFSONOS, then try again.",
             Self::System(_) => "Try again. If it keeps happening, restart WTFSONOS.",
         }
+    }
+
+    /// The speaker did not get the request or did not answer, or the room is not there now. Nothing
+    /// is wrong with the request itself, and trying again later can help.
+    pub fn may_pass(&self) -> bool {
+        matches!(self, Self::RoomNotFound | Self::Announcing | Self::NoSpeakers)
+            || matches!(self.kind(), ErrorKind::Unreachable | ErrorKind::UpnpDisabled)
     }
 
     pub fn report(&self) -> ErrorReport {

@@ -250,7 +250,9 @@ impl RoomCommands for FakeRoom {
             return Ok(());
         }
         if state.refused_source.is_some_and(|source| source == playback.uri) {
-            return Err(Error::Refused { action: "SetAVTransportURI".to_owned(), code: 714 });
+            // As the core does it.
+            (state.uri, state.state) = (String::new(), PlaybackState::Stopped);
+            return Err(Error::CannotGoBack);
         }
         state.log.push("restore".to_owned());
         (state.uri, state.state) = (playback.uri, playback.state);

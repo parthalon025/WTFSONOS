@@ -210,6 +210,8 @@ fn set_uri(h: &mut Household, r: &Request) -> Answer {
         ["http://", "https://", "x-", "aac://", "hls-radio://", "file://"]
             .iter()
             .any(|scheme| uri.starts_with(scheme))
+            // A session of AirPlay or of a music service. Only the app that sends it can start it.
+            && !uri.starts_with("x-sonos-vli:")
     };
     if !playable {
         return Err(ILLEGAL_MIME_TYPE);
