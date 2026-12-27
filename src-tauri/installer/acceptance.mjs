@@ -298,8 +298,8 @@ function thisPc() {
       file: path.join(roaming, 'Claude', 'claude_desktop_config.json'),
       config: { mcpServers: { other: { command: 'other.exe' } } },
     },
-    // The user of the Windows Sandbox, which is thrown away when it closes.
-    disposable: os.userInfo().username === 'WDAGUtilityAccount',
+    // A Windows that is thrown away afterwards: the user of the Windows Sandbox, or a GitHub runner.
+    disposable: os.userInfo().username === 'WDAGUtilityAccount' || process.env.RUNNER_ENVIRONMENT === 'github-hosted',
     settle: 10_000,
     snapshot,
     hasWebView: () =>
