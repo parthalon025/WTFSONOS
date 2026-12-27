@@ -26,7 +26,7 @@ The installer has one page and one button. When it is ready, WTFSONOS opens and 
 
 It installs for your user only, into `%LOCALAPPDATA%\WTFSONOS`, without administrator rights. If Microsoft's WebView2 runtime is missing, the installer downloads it.
 
-**To update or repair**, run an installer again. Your settings, connected assistants and startup entry stay, even while the app is open. An older installer changes nothing. There are no automatic updates yet.
+**To update or repair**, run an installer again. Your settings, connected assistants and startup entry stay, even while the app is open. An older installer changes nothing. If an install fails or is interrupted, the version you had still works, and running the installer again puts it right. There are no automatic updates yet.
 
 ## Use
 
@@ -80,9 +80,9 @@ The same page can connect an assistant to Sonos 27mcp, the official Sonos server
 
 ## Remove everything
 
-Open Windows **Settings, Apps, Installed apps**, and uninstall WTFSONOS. Tick **Delete the application data**, and accept the question about firewall rules, which needs an administrator.
+Open Windows **Settings, Apps, Installed apps**, and uninstall WTFSONOS. It asks one question: choose **Remove everything**. **Keep my settings** leaves your settings, presets, history and the interface's cache for a later install, and **Stay together** changes nothing. If Windows Firewall has rules for the app, it also offers to remove those, which needs an administrator.
 
-This removes the program and its shortcuts, your settings and cache, the startup entry, the notification and tray icon entries, and the entries in AI clients. A renamed Windows output gets its own name back, a changed default output is restored, and a speaker playing PC sound goes back to what it played before, without starting it.
+Removing everything takes away the program and its shortcuts, your settings and cache, the startup entry, the notification and tray icon entries, and the entries in AI clients. A renamed Windows output gets its own name back, a changed default output is restored, and a speaker playing PC sound goes back to what it played before, without starting it.
 
 What stays:
 
@@ -109,12 +109,14 @@ You need Rust, Node.js and the Visual Studio C++ build tools. `node scripts/chec
 
 | To | Run |
 |---|---|
-| Build the installer | `npm ci` in `ui`, then `ui\node_modules\.bin\tauri.cmd build` |
+| Build the installer | `npm ci` in `ui`, then `node src-tauri/installer/build.mjs` |
+| See the pages of the installer, without installing | `node src-tauri/installer/preview.mjs <folder>` saves pictures of them |
 | Update the third-party licenses | `node src-tauri/installer/licenses.mjs` |
-| Test install and uninstall on a PC without WTFSONOS | `node src-tauri/installer/acceptance.mjs run <setup.exe>` |
-| Test an update on a PC without WTFSONOS | `node src-tauri/installer/acceptance.mjs upgrade <old-setup.exe> <new-setup.exe>` |
+| Test every kind of install and uninstall, by itself | `node src-tauri/installer/acceptance.mjs pack <folder> <setup.exe>`, then open the two `.wsb` files in that folder in the Windows Sandbox, or run its `start.cmd` on a clean PC |
+| Test install and uninstall by hand, on a PC without WTFSONOS | `node src-tauri/installer/acceptance.mjs run <setup.exe>` |
+| Test an update by hand, on a PC without WTFSONOS | `node src-tauri/installer/acceptance.mjs upgrade <old-setup.exe> <new-setup.exe>` |
 
-The acceptance test records files, registry, startup entries, sound outputs, firewall rules and assistant configurations, installs, waits while you use the app, uninstalls and compares. Any difference fails.
+The acceptance tests record files, registry, startup entries, sound outputs, firewall rules and assistant configurations, install, uninstall and compare. Any difference fails. The folder that `pack` makes needs nothing else on the PC. The tests by hand wait while you use the app, for what only a person can do, such as naming a sound output after a room.
 
 A tag `vX.Y.Z` that matches the version in `ui/package.json` makes a draft release with an unsigned installer and its SHA-256 sum.
 
