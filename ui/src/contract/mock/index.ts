@@ -12,6 +12,11 @@ export interface MockBackend extends Backend {
   /** Makes a command fail until `heal` is called with the same name. */
   fail(command: CommandName, report: ErrorReport): void;
   heal(command: CommandName): void;
+  /** Answers a command with something else, such as a promise that never settles. */
+  stub<K extends CommandName>(
+    command: K,
+    reply: () => Commands[K]['result'] | Promise<Commands[K]['result']>,
+  ): void;
   /** Sends an event, as the shell would. */
   emit<K extends EventName>(event: K, payload: Events[K]): void;
 }
@@ -20,6 +25,7 @@ export function createMockBackend(): MockBackend {
   const listeners = new Map<EventName, Set<(payload: never) => void>>();
   const failures = new Map<CommandName, ErrorReport>();
   const calls: MockBackend['calls'] = [];
+  const stubs = new Map<CommandName, () => unknown>();
 
   const emit: MockBackend['emit'] = (event, payload) => {
     for (const listener of listeners.get(event) ?? []) listener(payload as never);
@@ -36,6 +42,7 @@ export function createMockBackend(): MockBackend {
     emit,
     fail: (command, report) => void failures.set(command, report),
     heal: (command) => void failures.delete(command),
+    stub: (command, reply) => void stubs.set(command, reply),
 
     async call<K extends CommandName>(command: K, ...rest: unknown[]) {
       const args = (rest[0] ?? {}) as Commands[K]['args'];
@@ -44,7 +51,8 @@ export function createMockBackend(): MockBackend {
       await Promise.resolve();
       const report = failures.get(command);
       if (report) throw new BackendError(report);
-      return handlers[command](args);
+      const stub = stubs.get(command);
+      return stub ? (stub() as Commands[K]['result']) : handlers[command](args);
     },
 
     on(event, handler) {

@@ -1,0 +1,293 @@
+// What every view shares: the speakers as last read, the settings, the chosen room and errors.
+import { createContext, type ReactNode, use, useCallback, useEffect, useEffectEvent, useState } from 'react';
+
+import {
+  BackendError,
+  type CommandArgs,
+  type CommandName,
+  type Commands,
+  type ContentArea,
+  type ErrorReport,
+  type Group,
+  type Room,
+  type RoomId,
+  type Settings,
+  type System,
+  useBackend,
+} from './contract';
+import { sortRooms } from './format';
+
+export type ViewId =
+  'rooms' | 'playing' | 'queue' | 'music' | 'sound' | 'alarms' | 'presets' | 'pc' | 'settings' | 'more';
+
+/** Runs a command and shows its error. Null means it failed. */
+export type Run = <K extends CommandName>(
+  command: K,
+  ...args: CommandArgs<K>
+) => Promise<{ value: Commands[K]['result'] } | null>;
+
+export interface AppState {
+  system: System | null;
+  settings: Settings | null;
+  /** Why the speakers are not answering. */
+  problem: ErrorReport | null;
+  /** True until the first full read has ended. */
+  loading: boolean;
+  /** True when no speaker was ever found on this PC. */
+  firstRun: boolean;
+  refresh: (command?: 'get_system' | 'discover') => Promise<void>;
+  /** The room that views without their own choice act on. */
+  room: Room | null;
+  group: Group | null;
+  selectRoom: (id: RoomId) => void;
+  view: ViewId;
+  show: (view: ViewId) => void;
+  run: Run;
+  failure: ErrorReport | null;
+  /** A short confirmation of the last action. */
+  said: string;
+  say: (text: string) => void;
+  dismiss: () => void;
+  reloadSettings: () => void;
+}
+
+const AppContext = createContext<AppState | null>(null);
+
+export function useApp(): AppState {
+  const app = use(AppContext);
+  if (!app) throw new Error('useApp needs an AppProvider around it');
+  return app;
+}
+
+const ROOM_KEY = 'wtfs.room';
+const SAID_MS = 5000;
+
+/** Storage can be unavailable. Remembering the room is a convenience only. */
+function recall(): RoomId | null {
+  try {
+    return window.localStorage.getItem(ROOM_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function remember(room: RoomId): void {
+  try {
+    window.localStorage.setItem(ROOM_KEY, room);
+  } catch {
+    // Not kept for next time.
+  }
+}
+
+function chooseRoom(system: System, settings: Settings | null, picked: RoomId | null): Room | null {
+  const find = (id: RoomId | null | undefined) => system.rooms.find((room) => room.id === id);
+  const playing = system.groups.find((group) => group.playback.state === 'playing');
+  return (
+    find(picked) ??
+    find(settings?.defaultRoom) ??
+    find(playing?.coordinator) ??
+    sortRooms(system.rooms, settings).find((room) => !settings?.hiddenRooms.includes(room.id)) ??
+    system.rooms[0] ??
+    null
+  );
+}
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const backend = useBackend();
+  const [system, setSystem] = useState<System | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [problem, setProblem] = useState<ErrorReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [firstRun, setFirstRun] = useState(false);
+  const [picked, setPicked] = useState(recall);
+  const [view, show] = useState<ViewId>('rooms');
+  const [failure, setFailure] = useState<ErrorReport | null>(null);
+  const [said, say] = useState('');
+
+  const read = useCallback(
+    async (command: 'get_system' | 'discover') => {
+      try {
+        const next = await backend.call(command);
+        setSystem(next);
+        setProblem(null);
+      } catch (reason) {
+        setProblem(BackendError.from(reason).report);
+      }
+      setLoading(false);
+    },
+    [backend],
+  );
+
+  const refresh = useCallback(
+    (command: 'get_system' | 'discover' = 'get_system') => {
+      setLoading(true);
+      return read(command);
+    },
+    [read],
+  );
+
+  const run = useCallback<Run>(
+    async (command, ...args) => {
+      try {
+        const value = await backend.call(command, ...args);
+        setFailure(null);
+        return { value };
+      } catch (reason) {
+        const { report } = BackendError.from(reason);
+        setFailure(report);
+        if (report.kind === 'upnpDisabled') setProblem(report);
+        return null;
+      }
+    },
+    [backend],
+  );
+
+  const reloadSettings = useCallback(() => {
+    void run('get_settings').then((done) => {
+      if (done) setSettings(done.value);
+    });
+  }, [run]);
+
+  useEffect(() => {
+    const stops = [
+      backend.on('system-changed', (next) => {
+        setSystem(next);
+        setProblem(null);
+      }),
+      backend.on('connection-changed', (report) => {
+        setProblem(report);
+        if (!report) void read('get_system');
+      }),
+      backend.on('settings-changed', setSettings),
+      backend.on('navigate', show),
+    ];
+    void backend
+      .call('get_settings')
+      .then(setSettings)
+      .catch((reason: unknown) => {
+        setFailure(BackendError.from(reason).report);
+      });
+    // The last known rooms first, so that the window is useful at once.
+    void backend
+      .call('get_cached_system')
+      .then((cached) => {
+        setFirstRun(cached === null);
+        setSystem((current) => current ?? cached);
+      })
+      .catch(() => {
+        setFirstRun(true);
+      })
+      .then(() => read('get_system'));
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [backend, read]);
+
+  // Another window of the app chose a room.
+  useEffect(() => {
+    const follow = () => {
+      setPicked(recall());
+    };
+    window.addEventListener('storage', follow);
+    return () => {
+      window.removeEventListener('storage', follow);
+    };
+  }, []);
+
+  const theme = settings?.theme;
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'light' || theme === 'dark') root.dataset['theme'] = theme;
+    else delete root.dataset['theme'];
+  }, [theme]);
+
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(() => {
+      say('');
+    }, SAID_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [said]);
+
+  const room = system ? chooseRoom(system, settings, picked) : null;
+  const group = room ? (system?.groups.find((each) => each.members.includes(room.id)) ?? null) : null;
+
+  const app: AppState = {
+    system,
+    settings,
+    problem,
+    loading,
+    firstRun,
+    refresh,
+    room,
+    group,
+    selectRoom: (id) => {
+      setPicked(id);
+      remember(id);
+    },
+    view,
+    show,
+    run,
+    failure,
+    said,
+    say,
+    dismiss: () => {
+      setFailure(null);
+      say('');
+    },
+    reloadSettings,
+  };
+
+  return <AppContext value={app}>{children}</AppContext>;
+}
+
+/**
+ * Loads something for a view, and again when one of `areas` changes. `key` names what is loaded:
+ * when it changes, the old data is dropped.
+ */
+export function useLoad<T>(key: string, load: () => Promise<T>, areas: readonly ContentArea[] = []) {
+  const backend = useBackend();
+  const [state, setState] = useState<{ key: string; data: T | null; error: ErrorReport | null }>({
+    key,
+    data: null,
+    error: null,
+  });
+  const [version, setVersion] = useState(0);
+  const start = useEffectEvent(load);
+
+  useEffect(() => {
+    let live = true;
+    start().then(
+      (data) => {
+        if (live) setState({ key, data, error: null });
+      },
+      (reason: unknown) => {
+        const { report } = BackendError.from(reason);
+        if (live) setState((old) => ({ key, data: old.key === key ? old.data : null, error: report }));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [key, version]);
+
+  const reload = useCallback(() => {
+    setVersion((old) => old + 1);
+  }, []);
+
+  const changed = useEffectEvent((area: ContentArea) => {
+    if (areas.includes(area)) reload();
+  });
+  useEffect(
+    () =>
+      backend.on('content-changed', ({ area }) => {
+        changed(area);
+      }),
+    [backend],
+  );
+
+  const current = state.key === key;
+  return { data: current ? state.data : null, error: current ? state.error : null, reload };
+}

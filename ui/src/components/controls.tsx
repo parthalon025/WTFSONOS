@@ -1,0 +1,374 @@
+// Form controls: buttons, switches, choices, sliders and the volume row.
+import {
+  type ButtonHTMLAttributes,
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+
+import { Icon, type IconName } from './Icon';
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  tone?: 'primary' | 'quiet';
+  icon?: IconName;
+};
+
+export function Button({ tone, icon, className, children, ...rest }: ButtonProps) {
+  const classes = ['button', tone, className].filter(Boolean).join(' ');
+  return (
+    <button type="button" className={classes} {...rest}>
+      {icon && <Icon name={icon} />}
+      {children}
+    </button>
+  );
+}
+
+/** A button that shows only an icon. `label` is its name for screen readers and its tooltip. */
+export function IconButton({ label, icon, ...rest }: ButtonProps & { label: string; icon: IconName }) {
+  return <Button tone="quiet" aria-label={label} title={label} {...rest} className="icon-only" icon={icon} />;
+}
+
+export function Switch({
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: ReactNode;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="switch">
+      <span>{label}</span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+      />
+    </label>
+  );
+}
+
+export function Check({
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: ReactNode;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+      />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+export function Segments<T extends string | number>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T | null;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  const name = useId();
+  return (
+    <fieldset className="segments">
+      <legend>{label}</legend>
+      <div>
+        {options.map(([option, text]) => (
+          <label key={option}>
+            <input
+              type="radio"
+              name={name}
+              checked={option === value}
+              onChange={() => {
+                onChange(option);
+              }}
+            />
+            <span>{text}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+export function Select<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  hideLabel,
+  className,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+  hideLabel?: boolean;
+  className?: string;
+}) {
+  return (
+    <label className={className ? `field ${className}` : 'field'}>
+      <span className={hideLabel ? 'visually-hidden' : 'label'}>{label}</span>
+      <select
+        className="input"
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value as T);
+        }}
+      >
+        {options.map(([option, text]) => (
+          <option key={option} value={option}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function TextField({
+  label,
+  value,
+  onChange,
+  type = 'text',
+  placeholder,
+  required = true,
+  maxLength,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: 'text' | 'url' | 'search' | 'time';
+  placeholder?: string;
+  required?: boolean;
+  maxLength?: number;
+  className?: string;
+}) {
+  return (
+    <label className={className ? `field ${className}` : 'field'}>
+      <span className="label">{label}</span>
+      <input
+        className="input"
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        required={required}
+        maxLength={maxLength}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    </label>
+  );
+}
+
+/** How far a wheel turns before it counts as one step. */
+const WHEEL_NOTCH = 40;
+
+export interface SliderProps {
+  /** The name for screen readers. */
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  wheelStep?: number;
+  disabled?: boolean;
+  format?: (value: number) => string;
+  /** Called when a person takes hold of the slider. */
+  onStart?: () => void;
+  /** Resolve to null when the change was refused. */
+  onSet: (value: number) => Promise<unknown>;
+  /** A change by single steps. Without it, the wheel and the buttons call `onSet`. */
+  onStep?: (delta: number) => Promise<unknown>;
+  /** Shows minus and plus buttons that move by this much. */
+  step?: number;
+}
+
+export function Slider({
+  label,
+  value,
+  min = 0,
+  max = 100,
+  wheelStep = 1,
+  disabled,
+  format = String,
+  onStart,
+  onSet,
+  onStep,
+  step,
+}: SliderProps) {
+  const [draft, setDraft] = useState<{ level: number; from: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  // The speaker's value wins as soon as it moves, except under the person's finger. The draft is then
+  // dropped, so that it cannot come back if the value later returns to where it started.
+  if (draft && !dragging && draft.from !== value) setDraft(null);
+  const shown = draft && (dragging || draft.from === value) ? draft.level : value;
+  const queue = useRef<{ next: number | null; busy: boolean }>({ next: null, busy: false });
+  const track = useRef<HTMLDivElement>(null);
+  const turned = useRef(0);
+
+  // Sends one change at a time and keeps only the newest of those that wait.
+  const set = async (level: number) => {
+    const next = Math.min(max, Math.max(min, level));
+    setDraft({ level: next, from: value });
+    const waiting = queue.current;
+    waiting.next = next;
+    if (waiting.busy) return;
+    waiting.busy = true;
+    while (waiting.next !== null) {
+      const sending: number = waiting.next;
+      waiting.next = null;
+      if ((await onSet(sending)) === null) setDraft(null);
+    }
+    waiting.busy = false;
+  };
+
+  const nudge = (delta: number) => {
+    onStart?.();
+    if (onStep) {
+      setDraft(null);
+      void onStep(delta);
+    } else {
+      void set(shown + delta);
+    }
+  };
+
+  const wheel = useEffectEvent((event: WheelEvent) => {
+    if (disabled) return;
+    event.preventDefault();
+    turned.current -= event.deltaY;
+    if (Math.abs(turned.current) < WHEEL_NOTCH) return;
+    nudge(turned.current > 0 ? wheelStep : -wheelStep);
+    turned.current = 0;
+  });
+
+  useEffect(() => {
+    const element = track.current;
+    const listen = (event: WheelEvent) => {
+      wheel(event);
+    };
+    // Not passive, so that turning the wheel over a slider does not also scroll the page.
+    element?.addEventListener('wheel', listen, { passive: false });
+    return () => element?.removeEventListener('wheel', listen);
+  }, []);
+
+  const fill = ((shown - min) / (max - min)) * 100;
+  const letGo = () => {
+    setDragging(false);
+  };
+
+  return (
+    <div className="slider" ref={track}>
+      {step !== undefined && (
+        <IconButton
+          label={`${label}: down`}
+          icon="minus"
+          disabled={disabled}
+          onClick={() => {
+            nudge(-step);
+          }}
+        />
+      )}
+      <input
+        className="range"
+        type="range"
+        aria-label={label}
+        aria-valuetext={format(shown)}
+        min={min}
+        max={max}
+        value={shown}
+        disabled={disabled}
+        style={{ '--fill': `${fill}%` } as CSSProperties}
+        onFocus={onStart}
+        onPointerDown={() => {
+          onStart?.();
+          setDragging(true);
+        }}
+        onPointerUp={letGo}
+        onPointerCancel={letGo}
+        onBlur={letGo}
+        onChange={(event) => {
+          void set(Number(event.target.value));
+        }}
+      />
+      {step !== undefined && (
+        <IconButton
+          label={`${label}: up`}
+          icon="plus"
+          disabled={disabled}
+          onClick={() => {
+            nudge(step);
+          }}
+        />
+      )}
+      <output className="mono" aria-hidden="true">
+        {format(shown)}
+      </output>
+    </div>
+  );
+}
+
+/** A slider with its visible label above it. */
+export function Setting(props: SliderProps) {
+  return (
+    <div className="setting">
+      <span className="label" aria-hidden="true">
+        {props.label}
+      </span>
+      <Slider {...props} />
+    </div>
+  );
+}
+
+/** Mute button and volume slider for a room or a group. */
+export function Volume({
+  name,
+  muted,
+  onMute,
+  ...slider
+}: Omit<SliderProps, 'label'> & { name: string; muted: boolean; onMute: (muted: boolean) => void }) {
+  return (
+    <div className="row">
+      <IconButton
+        label={`Mute ${name}`}
+        icon={muted ? 'muted' : 'volume'}
+        aria-pressed={muted}
+        onClick={() => {
+          onMute(!muted);
+        }}
+      />
+      <div className="grow">
+        <Slider label={`Volume, ${name}`} {...slider} />
+      </div>
+    </div>
+  );
+}

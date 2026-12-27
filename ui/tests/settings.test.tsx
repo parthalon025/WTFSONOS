@@ -1,0 +1,228 @@
+// Sound, alarms, presets, PC sound and settings.
+import { screen, waitFor, within } from '@testing-library/react';
+import { expect, test } from 'vitest';
+
+import { accelerator } from '../src/views/hotkeys';
+import { open, sent, show } from './show';
+
+const tab = (name: string) =>
+  within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name });
+
+test('sound shows only what the room supports', async () => {
+  const { backend, user } = show();
+  await open(user, 'Sound');
+  expect(await screen.findByRole('slider', { name: 'Bass' })).toBeInTheDocument();
+  expect(screen.queryByRole('switch', { name: 'Night Sound' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('switch', { name: 'Sub' })).not.toBeInTheDocument();
+
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Sound settings for' }), 'Cinema');
+  await user.click(await screen.findByRole('switch', { name: 'Night Sound' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'set_sound',
+    args: { room: 'cinema', change: { setting: 'nightSound', value: true } },
+  });
+  expect(screen.queryByRole('slider', { name: 'Balance' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: 'Max' }));
+  expect(sent(backend).at(-1)?.args).toMatchObject({ change: { setting: 'speechEnhancement', value: 4 } });
+});
+
+test('a fixed line-out asks first', async () => {
+  const { backend, user } = show();
+  await open(user, 'Sound');
+  await user.click(await screen.findByRole('switch', { name: 'Fixed line-out level' }));
+  expect(sent(backend)).toEqual([]);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Fix level' }));
+  expect(sent(backend).at(-1)?.args).toMatchObject({ change: { setting: 'outputFixed', value: true } });
+});
+
+test('an alarm is made for chosen days, switched off and deleted', async () => {
+  const { backend, user } = show();
+  await open(user, 'Alarms');
+  await user.click(screen.getByRole('button', { name: 'New alarm' }));
+  const form = within(screen.getByRole('form', { name: 'Alarm' }));
+  await user.selectOptions(form.getByRole('combobox', { name: 'Repeat' }), 'Chosen days');
+  await user.click(form.getByRole('checkbox', { name: 'Saturday' }));
+  await user.selectOptions(form.getByRole('combobox', { name: 'Sound' }), 'Placeholder Radio');
+  await user.click(form.getByRole('button', { name: 'Save alarm' }));
+  expect(sent(backend).at(-1)).toMatchObject({
+    command: 'create_alarm',
+    args: {
+      alarm: { room: 'workshop', time: '07:00', recurrence: { kind: 'days', days: [1, 6] }, item: 'FV:2/1' },
+    },
+  });
+
+  const list = await screen.findByRole('list', { name: 'Alarms' });
+  expect(list).toHaveTextContent('Mon, Sat');
+  await user.click(screen.getByRole('switch', { name: '07:00 alarm in Workshop' }));
+  expect(sent(backend).at(-1)).toMatchObject({ command: 'set_alarm_enabled', args: { enabled: false } });
+  await user.click(screen.getByRole('button', { name: 'Delete 07:30 alarm in Greenhouse' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => {
+    expect(screen.queryByText('07:30')).not.toBeInTheDocument();
+  });
+
+  await user.click(screen.getByRole('button', { name: 'Edit 07:00 alarm in Workshop' }));
+  await user.click(screen.getByRole('button', { name: 'Save alarm' }));
+  const update = sent(backend).at(-1);
+  expect(update?.command).toBe('update_alarm');
+  expect(update?.args).not.toHaveProperty('alarm.soundTitle');
+});
+
+test('a preset starts from the room and is applied', async () => {
+  const { backend, user } = show();
+  await open(user, 'Presets');
+  await user.click(screen.getByRole('button', { name: 'New preset' }));
+  const form = within(await screen.findByRole('form', { name: 'Preset' }));
+  await user.type(form.getByRole('textbox', { name: 'Preset name' }), 'Work');
+  await user.click(form.getByRole('checkbox', { name: 'Boathouse' }));
+  await user.selectOptions(form.getByRole('combobox', { name: 'Play' }), 'Morning');
+  await user.click(form.getByRole('button', { name: 'Save preset' }));
+  expect(sent(backend).at(-1)).toMatchObject({
+    command: 'save_preset',
+    args: {
+      id: null,
+      preset: { name: 'Work', rooms: [{ room: 'workshop' }, { room: 'boathouse' }], item: { id: 'SQ:1' } },
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Start Work' }));
+  expect(await screen.findByText('Work is set.')).toBeInTheDocument();
+});
+
+test('PC sound ties an output to a room without renaming it unless asked', async () => {
+  const { backend, user } = show();
+  await open(user, 'PC sound');
+  expect(await screen.findByText(/a few seconds late/)).toBeInTheDocument();
+  expect(await screen.findByRole('combobox', { name: 'Windows output' })).toHaveValue('digital');
+  await user.click(screen.getByRole('button', { name: 'Use this output' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'set_pc_audio_route',
+    args: { route: { output: 'digital', room: 'workshop', renameOutput: false } },
+  });
+  expect(await screen.findByText('Ready: waiting for sound')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Send to Workshop' }));
+  expect(await screen.findByText('Playing on Workshop')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Stop' }));
+  await user.click(screen.getByRole('button', { name: 'Turn off' }));
+  expect(sent(backend).at(-1)).toEqual({ command: 'set_pc_audio_route', args: { route: null } });
+});
+
+test('the theme is applied, and everything that touches Windows starts off', async () => {
+  const { user } = show();
+  await open(user, 'Settings');
+  expect(await screen.findByRole('switch', { name: 'Start WTFSONOS when you sign in' })).not.toBeChecked();
+  expect(screen.getByRole('switch', { name: /media keys/ })).not.toBeChecked();
+  await user.click(screen.getByRole('radio', { name: 'Dark' }));
+  await waitFor(() => {
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+  });
+  await user.click(screen.getByRole('radio', { name: 'Same as Windows' }));
+  await waitFor(() => {
+    expect(document.documentElement).not.toHaveAttribute('data-theme');
+  });
+});
+
+test('rooms are pinned, hidden, renamed and bonded after a question', async () => {
+  const { backend, user } = show();
+  await open(user, 'Settings');
+  await user.click(tab('Rooms'));
+  await user.click(await screen.findByRole('button', { name: 'Pin Workshop' }));
+  await user.click(screen.getByRole('button', { name: 'Hide Lighthouse' }));
+  const first = within(screen.getByRole('list', { name: 'Rooms' })).getAllByRole('listitem')[0];
+  expect(first).toHaveTextContent('Workshop');
+
+  await user.click(screen.getByRole('button', { name: 'Set up Boathouse' }));
+  await user.selectOptions(
+    await screen.findByRole('combobox', { name: 'Stereo pair: right speaker' }),
+    'Lighthouse',
+  );
+  await user.click(screen.getByRole('button', { name: 'Make pair' }));
+  expect(sent(backend).map(({ command }) => command)).not.toContain('create_stereo_pair');
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Make pair' }));
+  expect(sent(backend)).toContainEqual({
+    command: 'create_stereo_pair',
+    args: { left: 'boathouse', right: 'lighthouse' },
+  });
+
+  const name = screen.getByRole('textbox', { name: 'Room name' });
+  await user.clear(name);
+  await user.type(name, 'Jetty');
+  await user.click(screen.getByRole('button', { name: 'Rename' }));
+  expect(await screen.findByRole('button', { name: 'Set up Jetty' })).toBeInTheDocument();
+});
+
+test('line-in, autoplay, lights and details are set per room', async () => {
+  const { backend, user } = show();
+  await open(user, 'Settings');
+  await user.click(tab('Rooms'));
+  await user.click(await screen.findByRole('button', { name: 'Set up Workshop' }));
+  const name = await screen.findByRole('textbox', { name: 'Line-in name' });
+  await user.clear(name);
+  await user.type(name, 'Deck');
+  await user.click(screen.getByRole('button', { name: 'Save line-in' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'set_line_in',
+    args: { room: 'workshop', name: 'Deck', level: 5 },
+  });
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'When line-in starts, play in' }),
+    'Boathouse',
+  );
+  expect(sent(backend).at(-1)).toMatchObject({ command: 'set_autoplay', args: { source: 'lineIn' } });
+  await user.click(screen.getByRole('switch', { name: 'Status light' }));
+  expect(sent(backend).at(-1)).toMatchObject({ command: 'set_device_control' });
+  await user.click(screen.getByRole('button', { name: 'Show details' }));
+  expect(await screen.findByText('FAKE')).toBeInTheDocument();
+});
+
+test('a hotkey is recorded from the keyboard and cleared', async () => {
+  const { backend, user } = show();
+  await open(user, 'Settings');
+  await user.click(tab('Hotkeys'));
+  await user.click(await screen.findByRole('button', { name: 'Set keys for Play or pause' }));
+  await user.keyboard('{Control>}{Alt>}[Space]{/Alt}{/Control}');
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'change_setting',
+    args: { change: { setting: 'hotkeys', value: [{ action: 'playPause', keys: 'Ctrl+Alt+Space' }] } },
+  });
+  expect(await screen.findByText('Ctrl+Alt+Space')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Clear keys for Play or pause' }));
+  expect(sent(backend).at(-1)?.args).toEqual({ change: { setting: 'hotkeys', value: [] } });
+});
+
+test('a hotkey needs a modifier, so that typing is never taken over', () => {
+  const press = (code: string, held: Partial<Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', true>>) =>
+    accelerator({ code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...held });
+  expect(press('KeyK', {})).toBeNull();
+  expect(press('KeyK', { shiftKey: true })).toBeNull();
+  expect(press('ControlLeft', { ctrlKey: true })).toBeNull();
+  expect(press('KeyK', { ctrlKey: true, shiftKey: true })).toBe('Ctrl+Shift+K');
+  expect(press('ArrowUp', { metaKey: true })).toBe('Super+Up');
+  expect(press('F9', {})).toBe('F9');
+});
+
+test('an assistant is connected only after its change is shown', async () => {
+  const { backend, user } = show();
+  await open(user, 'Settings');
+  await user.click(tab('Assistants'));
+  await user.click(await screen.findByRole('button', { name: 'Connect Claude Code' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Connect Claude Code?' }));
+  expect(dialog.getByRole('region', { name: /after$/ })).toHaveTextContent('wtfsonos');
+  expect(sent(backend).map(({ command }) => command)).not.toContain('apply_mcp_client_change');
+  await user.click(dialog.getByRole('button', { name: 'Make this change' }));
+  expect(await screen.findByRole('button', { name: 'Disconnect Claude Code' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Connect Cursor' })).not.toBeInTheDocument();
+  expect(screen.getByRole('slider', { name: 'Loudest volume an assistant can set' })).toHaveValue('60');
+});
+
+test('about and diagnostics', async () => {
+  const { user } = show();
+  await open(user, 'Settings');
+  await user.click(tab('About'));
+  expect(await screen.findByText('0.1.0')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Geist licence' })).toHaveTextContent('SIL Open Font License');
+  await user.click(tab('Diagnostics'));
+  await user.click(await screen.findByRole('button', { name: 'Copy report' }));
+  expect(await screen.findByText('Report copied.')).toBeInTheDocument();
+  await expect(navigator.clipboard.readText()).resolves.toContain('WTFSONOS 0.1.0');
+});
