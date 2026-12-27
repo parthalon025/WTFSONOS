@@ -195,3 +195,23 @@ async fn art_comes_from_known_speakers_and_nowhere_else() {
     let (status, _) = fetch_art(&app, Method::POST, known).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_coming_back_start_at_sign_in_is_set_again() {
+    let app = start().await;
+    app.store
+        .update::<Settings>(|settings| {
+            (settings.start_at_sign_in, settings.came_back) = (true, true);
+            Ok(())
+        })
+        .unwrap();
+    app::restore_windows_settings(app.handle()).await;
+
+    assert!(app.desktop.take_calls().contains(&"sign-in true".to_owned()));
+    assert!(app.store.read::<Settings>().unwrap().start_at_sign_in);
+    // The screen clears it, and then Windows is right again.
+    let settings = app.change("cameBack", json!(false)).unwrap();
+    assert_eq!(settings["cameBack"], false);
+    app::restore_windows_settings(app.handle()).await;
+    assert!(!app.store.read::<Settings>().unwrap().start_at_sign_in);
+}

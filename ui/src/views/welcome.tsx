@@ -81,6 +81,27 @@ function PressPlay({ system }: { system: System | null }) {
   );
 }
 
+/** Shown once after the app was removed with its settings kept, and then installed again. */
+export function BackTogether() {
+  const { show } = useApp();
+  return (
+    <div className="page back">
+      <h2>Back together</h2>
+      <p>Everything is just as you left it.</p>
+      <div className="row">
+        <Button
+          tone="primary"
+          onClick={() => {
+            show('rooms');
+          }}
+        >
+          Open
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 const LAST = 2;
 
 export function Welcome() {

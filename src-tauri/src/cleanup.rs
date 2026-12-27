@@ -12,6 +12,7 @@ use windows_registry::{CURRENT_USER, Key};
 use wtfsonos_core::{
     APP_ID, Caller, Error, Result,
     store::{PcAudioRestore, Store},
+    types::Settings,
 };
 use wtfsonos_mcp::clients::{Clients, UserFolders};
 
@@ -129,10 +130,27 @@ fn clean_this_pc() -> Result<Vec<Failure>> {
     let store = Store::new(Store::default_folder()?);
     // Not to standard error: the uninstaller would show it to the person.
     log::to_file(store.folder());
+    remember_leaving(&store);
     let sound = PcSound(store);
     let registry = WindowsRegistry(CURRENT_USER);
 
     block_on(async { Ok(clean(&registry, &clients, &sound, &installed, AUDIO_LIMIT).await) })
+}
+
+/// Notes in the settings that the app is being removed. The uninstaller deletes them next, unless
+/// the person keeps them: then the next install says that everything is as it was.
+fn remember_leaving(store: &Store) {
+    // Nobody who never got past the first steps has anything to come back to.
+    if !store.read::<Settings>().is_ok_and(|settings| settings.welcomed) {
+        return;
+    }
+    let noted = store.update::<Settings>(|settings| {
+        settings.came_back = true;
+        Ok(())
+    });
+    if let Err(error) = noted {
+        tracing::warn!("the uninstall was not noted: {error}");
+    }
 }
 
 /// Runs every step, whatever the others do, and returns the ones that failed.
@@ -483,6 +501,24 @@ mod tests {
         assert_eq!(failures[0].by_hand, ["the output"]);
         assert!(failures[1].by_hand[0].contains("a config is damaged"));
         assert_eq!(registry.all(), kept);
+    }
+
+    #[test]
+    fn only_settings_that_were_used_say_that_the_app_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path().join("data"));
+        remember_leaving(&store);
+        assert!(!store.folder().exists(), "nothing is made for an unused install");
+
+        store
+            .update::<Settings>(|settings| {
+                (settings.welcomed, settings.volume_step) = (true, 5);
+                Ok(())
+            })
+            .unwrap();
+        remember_leaving(&store);
+        let kept = store.read::<Settings>().unwrap();
+        assert_eq!((kept.came_back, kept.volume_step), (true, 5));
     }
 
     #[test]

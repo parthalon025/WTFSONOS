@@ -419,3 +419,25 @@ dialog::backdrop {
     border-left: var(--stroke-mark) solid Highlight;
   }
 }
+
+/* "Back together": black, one white title and a thin orange line, as the goodbye was. */
+.page.back {
+  --color-ink: var(--color-bar-ink);
+  --color-ink-muted: var(--color-bar-muted);
+  --color-surface: var(--color-bar);
+  --color-well: var(--color-bar);
+  --color-line-strong: var(--color-bar-line);
+  --color-focus: var(--color-bar-ink);
+
+  justify-content: center;
+  min-height: 100%;
+  padding: var(--space-8);
+  background: var(--color-bar);
+  color: var(--color-ink);
+}
+
+.page.back h2 {
+  padding-bottom: var(--space-4);
+  border-bottom: var(--stroke-focus) solid var(--color-accent);
+  font-size: var(--text-title);
+}

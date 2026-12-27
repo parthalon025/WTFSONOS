@@ -577,3 +577,69 @@ test('the first start shows the icon, the rooms and play, and can be skipped', a
   await user.click(screen.getByRole('button', { name: 'Skip' }));
   expect(await screen.findByRole('heading', { name: 'Rooms' })).toBeInTheDocument();
 });
+
+test('after coming back, the app says so once', async () => {
+  const backend = createMockBackend();
+  await backend.call('change_setting', { change: { setting: 'cameBack', value: true } });
+  const { user } = show('flyout', backend);
+  expect(await screen.findByRole('heading', { name: 'Back together' })).toBeInTheDocument();
+  expect(screen.getByText('Everything is just as you left it.')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Open' }));
+  expect(await screen.findByRole('slider', { name: 'Volume, Workshop' })).toBeInTheDocument();
+  await waitFor(() => {
+    expect(sent(backend).at(-1)).toEqual({
+      command: 'change_setting',
+      args: { change: { setting: 'cameBack', value: false } },
+    });
+  });
+  expect(screen.queryByRole('heading', { name: 'Back together' })).not.toBeInTheDocument();
+});
+
+test('anything that can be played is added to favorites, and so is what plays', async () => {
+  const { backend, user } = show();
+  await open(user, 'Now playing');
+  await user.click(await screen.findByRole('button', { name: 'Add to favorites' }));
+  expect(sent(backend).at(-1)).toEqual({
+    command: 'add_playing_to_favorites',
+    args: { room: 'workshop' },
+  });
+
+  await open(user, 'Music');
+  const favorites = await screen.findByRole('list', { name: 'Favorites' });
+  const first = within(favorites).getAllByRole('button', { name: /^More for / })[0];
+  if (!first) throw new Error('no favorite');
+  await user.click(first);
+  // It is a favorite already.
+  expect(within(favorites).queryByRole('button', { name: 'Add to favorites' })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Radio' }));
+  const stations = await screen.findByRole('list', { name: 'Radio stations' });
+  const station = within(stations).getAllByRole('button', { name: /^More for / })[0];
+  if (!station) throw new Error('no station');
+  await user.click(station);
+  await user.click(within(stations).getByRole('button', { name: 'Add to favorites' }));
+  expect(sent(backend).at(-1)?.command).toBe('add_favorite');
+  expect(await screen.findByText(/added to favorites\.$/)).toBeInTheDocument();
+});
+
+test('turning the wheel while the page scrolls leaves the volume alone', async () => {
+  const { backend } = show();
+  const slider = await screen.findByRole('slider', { name: 'Volume, Workshop' });
+  const content = screen.getByRole('main');
+
+  fireEvent.scroll(content);
+  const passedOn = fireEvent.wheel(slider, { deltaY: 100 });
+  expect(passedOn, 'the page keeps scrolling').toBe(true);
+  expect(sent(backend)).toEqual([]);
+
+  // Once the page has come to rest, the wheel is for the volume again.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(fireEvent.wheel(slider, { deltaY: 100 })).toBe(false);
+  await waitFor(() => {
+    expect(sent(backend).at(-1)).toEqual({
+      command: 'adjust_room_volume',
+      args: { room: 'workshop', delta: -2 },
+    });
+  });
+});

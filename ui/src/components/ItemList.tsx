@@ -26,7 +26,7 @@ export function useSavedMusic(): Item[] {
 }
 
 /** What can be done with one item, besides playing it now. */
-function More({ item, children }: { item: Item; children?: ReactNode }) {
+function More({ item, favorite, children }: { item: Item; favorite: boolean; children?: ReactNode }) {
   const backend = useBackend();
   const { run, say, room } = useApp();
   const playlists = useLoad('playlists', () => backend.call('list_playlists'), ['playlists']);
@@ -44,6 +44,17 @@ function More({ item, children }: { item: Item; children?: ReactNode }) {
           <Button onClick={() => void enqueue('add', `${item.title} added to the queue.`)}>
             Add to queue
           </Button>
+          {!favorite && (
+            <Button
+              onClick={() =>
+                void run('add_favorite', { item: item.id }).then((done) => {
+                  if (done) say(`${item.title} added to favorites.`);
+                })
+              }
+            >
+              Add to favorites
+            </Button>
+          )}
           {playlists.data && playlists.data.length > 0 && (
             // Not a select: the arrow keys change one at every press, and each would add the item.
             <Button
@@ -84,6 +95,7 @@ export function ItemRow({
   onOpen,
   extra,
   lead,
+  favorite = false,
 }: {
   item: Item;
   onOpen?: ((item: Item) => void) | undefined;
@@ -91,6 +103,8 @@ export function ItemRow({
   extra?: ReactNode;
   /** Shown before the art, such as a checkbox. */
   lead?: ReactNode;
+  /** It is a favorite already. */
+  favorite?: boolean;
 }) {
   const { run, say, room, system } = useApp();
   const [open, setOpen] = useState(false);
@@ -147,7 +161,9 @@ export function ItemRow({
       </div>
       {open && (
         <div className="panel">
-          <More item={item}>{extra}</More>
+          <More item={item} favorite={favorite}>
+            {extra}
+          </More>
         </div>
       )}
     </li>

@@ -222,6 +222,18 @@ export function useRowFocus<T extends HTMLElement>(version: string | number) {
 
 /** How far a wheel turns before it counts as one step. */
 const WHEEL_NOTCH = 40;
+/** How long the page must rest before the wheel over a slider means the slider. */
+const SCROLL_SETTLES_MS = 400;
+
+/** When a page last scrolled, so that a slider passing under the pointer keeps its value. */
+let scrolledAt = -SCROLL_SETTLES_MS;
+document.addEventListener(
+  'scroll',
+  () => {
+    scrolledAt = performance.now();
+  },
+  { capture: true, passive: true },
+);
 
 export interface SliderProps {
   /** The name for screen readers. */
@@ -293,6 +305,12 @@ export function Slider({
 
   const wheel = useEffectEvent((event: WheelEvent) => {
     if (disabled) return;
+    if (performance.now() - scrolledAt < SCROLL_SETTLES_MS) {
+      // Part of the same turn of the wheel, also once the page has reached its end.
+      scrolledAt = performance.now();
+      turned.current = 0;
+      return;
+    }
     event.preventDefault();
     turned.current -= event.deltaY;
     if (Math.abs(turned.current) < WHEEL_NOTCH) return;

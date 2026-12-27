@@ -18,9 +18,9 @@ import { Rooms } from '../views/rooms';
 import { Settings } from '../views/settings';
 import { Sound } from '../views/sound';
 import { NoSpeakers, Searching, UpnpOff } from '../views/status';
-import { Welcome } from '../views/welcome';
+import { BackTogether, Welcome } from '../views/welcome';
 
-const VIEWS: Record<Exclude<ViewId, 'more' | 'welcome'>, [string, IconName]> = {
+const VIEWS: Record<Exclude<ViewId, 'more' | 'welcome' | 'back'>, [string, IconName]> = {
   rooms: ['Rooms', 'rooms'],
   playing: ['Now playing', 'playing'],
   queue: ['Queue', 'queue'],
@@ -162,6 +162,7 @@ function View() {
   if (view === 'settings') return <Settings system={system} />;
   if (view === 'more') return <More />;
   if (view === 'welcome') return <Welcome />;
+  if (view === 'back') return <BackTogether />;
   if (problem?.kind === 'upnpDisabled') return <UpnpOff />;
   if (!system && loading) return <Searching />;
   if (!system || system.rooms.length === 0) return loading ? <Searching /> : <NoSpeakers />;
@@ -206,6 +207,10 @@ export function Shell({ window: kind }: { window: 'flyout' | 'main' }) {
   const lastView = useRef(view);
   useEffect(() => {
     if (lastView.current === view) return;
+    // Leaving it by any way is enough: it is not shown again.
+    if (lastView.current === 'back') {
+      void run('change_setting', { change: { setting: 'cameBack', value: false } });
+    }
     lastView.current = view;
     if (!content.current) return;
     content.current.scrollTop = 0;
@@ -213,7 +218,7 @@ export function Shell({ window: kind }: { window: 'flyout' | 'main' }) {
     if (!heading || document.activeElement !== document.body) return;
     heading.tabIndex = -1;
     heading.focus();
-  }, [view]);
+  }, [view, run]);
 
   useEffect(() => {
     if (!flyout) return;
@@ -230,7 +235,7 @@ export function Shell({ window: kind }: { window: 'flyout' | 'main' }) {
   }, [flyout, run]);
 
   // Rooms and Now playing show the same controls themselves.
-  const showsThem = view === 'playing' || view === 'rooms' || view === 'welcome';
+  const showsThem = view === 'playing' || view === 'rooms' || view === 'welcome' || view === 'back';
   const player = system && problem?.kind !== 'upnpDisabled' && !showsThem;
 
   return (

@@ -81,8 +81,16 @@ pub async fn restore_windows_settings<R: Runtime>(app: &AppHandle<R>) {
     {
         tracing::warn!("the media keys: {error}");
     }
-    // Windows is right about this one: the person may have changed it in Task Manager.
-    if let Ok(starts) = desktop.starts_at_sign_in()
+    // The uninstall removed the startup entry, so a person who comes back gets it again.
+    if settings.came_back
+        && settings.start_at_sign_in
+        && let Err(error) = desktop.set_start_at_sign_in(true)
+    {
+        tracing::warn!("start at sign-in: {error}");
+    }
+    // Otherwise Windows is right about this one: the person may have changed it in Task Manager.
+    if !settings.came_back
+        && let Ok(starts) = desktop.starts_at_sign_in()
         && starts != settings.start_at_sign_in
     {
         let saved = state.store.update::<Settings>(|settings| {
