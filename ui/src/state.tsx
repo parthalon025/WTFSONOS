@@ -1,5 +1,14 @@
 // What every view shares: the speakers as last read, the settings, the chosen room and errors.
-import { createContext, type ReactNode, use, useCallback, useEffect, useEffectEvent, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   BackendError,
@@ -30,6 +39,28 @@ export type ViewId =
   | 'more'
   | 'welcome'
   | 'back';
+
+/**
+ * Commands that add, remove or replace something, and can take seconds. The same one again before
+ * it ends is a second press of the button, not a second wish. Other commands, such as the next
+ * track, are meant as often as they are pressed.
+ */
+const ONCE: ReadonlySet<CommandName> = new Set<CommandName>([
+  'play_item',
+  'play_share_link',
+  'play_queue_position',
+  'remove_from_queue',
+  'move_in_queue',
+  'clear_queue',
+  'save_queue_as_playlist',
+  'create_playlist',
+  'add_to_playlist',
+  'remove_from_playlist',
+  'move_in_playlist',
+  'add_favorite',
+  'add_playing_to_favorites',
+  'apply_preset',
+]);
 
 /** Runs a command and shows its error. Null means it failed. */
 export type Run = <K extends CommandName>(
@@ -145,18 +176,30 @@ export function AppProvider({ fresh = false, children }: { fresh?: boolean; chil
     [read],
   );
 
+  const running = useRef(new Map<string, unknown>());
   const run = useCallback<Run>(
-    async (command, ...args) => {
-      try {
-        const value = await backend.call(command, ...args);
-        setFailure(null);
-        return { value };
-      } catch (reason) {
-        const { report } = BackendError.from(reason);
-        setFailure(report);
-        if (report.kind === 'upnpDisabled') setProblem(report);
-        return null;
-      }
+    <K extends CommandName>(command: K, ...args: CommandArgs<K>) => {
+      type Outcome = ReturnType<typeof send>;
+      const send = async () => {
+        try {
+          const value = await backend.call(command, ...args);
+          setFailure(null);
+          return { value };
+        } catch (reason) {
+          const { report } = BackendError.from(reason);
+          setFailure(report);
+          if (report.kind === 'upnpDisabled') setProblem(report);
+          return null;
+        }
+      };
+      if (!ONCE.has(command)) return send();
+      const key = JSON.stringify([command, ...args]);
+      // The second press gets what the first one gives.
+      const first = running.current.get(key) as Outcome | undefined;
+      if (first) return first;
+      const outcome = send().finally(() => running.current.delete(key));
+      running.current.set(key, outcome);
+      return outcome;
     },
     [backend],
   );

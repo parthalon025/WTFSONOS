@@ -639,6 +639,27 @@ test('saving the queue says when songs were left out', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('4 of 134 songs were left out');
 });
 
+test('a second press while the first still works does nothing', async () => {
+  const { backend, user } = show();
+  await open(user, 'Music');
+  await user.click(await screen.findByRole('button', { name: 'Playlists' }));
+  const [more] = await screen.findAllByRole('button', { name: /^More for / });
+  await user.click(more ?? expect.fail('no playlist'));
+  const next = await screen.findByRole('button', { name: 'Play next' });
+  const answer = Promise.withResolvers<null>();
+  backend.stub('play_item', () => answer.promise);
+  const pressed = () => sent(backend).filter(({ command }) => command === 'play_item').length;
+  await user.dblClick(next);
+  expect(pressed()).toBe(1);
+  // Something else is another wish, and so is the same once it is done.
+  await user.click(screen.getByRole('button', { name: 'Add to queue' }));
+  expect(pressed()).toBe(2);
+  answer.resolve(null);
+  expect(await screen.findByText(/plays next|added to the queue/)).toBeInTheDocument();
+  await user.click(next);
+  expect(pressed()).toBe(3);
+});
+
 test('a removed favorite is gone at once, before the speakers answer', async () => {
   const { backend, user } = show();
   await open(user, 'Music');
