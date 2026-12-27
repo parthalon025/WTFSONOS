@@ -1,18 +1,28 @@
 // The acceptance test for install and uninstall: record Windows, install, use, uninstall, record
 // again. Any difference fails.
 //
+//   node src-tauri/installer/acceptance.mjs pack <folder> <setup.exe> [<old-setup.exe>]
+//   node src-tauri/installer/acceptance.mjs cases <setup.exe> [<old-setup.exe>]
 //   node src-tauri/installer/acceptance.mjs run <setup.exe> [--silent]
 //   node src-tauri/installer/acceptance.mjs upgrade <old-setup.exe> <new-setup.exe>
 //   node src-tauri/installer/acceptance.mjs snapshot <file.json>
 //   node src-tauri/installer/acceptance.mjs compare <before.json> <after.json> [--silent]
 //
-// `run` installs and uninstalls the app for this user: run it by hand, on a PC that does not have
-// WTFSONOS. `upgrade` installs one version over another and checks that the startup entry, the
-// assistant connections and the sound outputs stay. It leaves the new version installed. `--silent` uninstalls with /S, which cannot ask for the administrator that firewall
-// rules need. The snapshot files name programs and sound outputs of this PC: do not publish them.
+// `cases` needs no person: it installs, repairs, updates, interrupts and removes the app in every way
+// that cases.mjs lists. It wants a clean PC: a new Windows, a virtual machine or the Windows Sandbox.
+// `pack` puts all it needs into one folder, with Node.js, for a PC that has none of our tools:
+// start.cmd runs the test there, and the .wsb files run it in the Windows Sandbox, with and without
+// the internet.
+//
+// `run` and `upgrade` are for what only a person can do, such as naming a sound output after a room.
+// They need a PC that does not have WTFSONOS. `run` waits while you use the app, then uninstalls.
+// `upgrade` installs one version over another and checks that the startup entry, the assistant
+// connections and the sound outputs stay. It leaves the new version installed. `--silent` uninstalls
+// with /S, which cannot ask for the administrator that firewall rules need. The snapshot files name
+// programs and sound outputs of this PC: do not publish them.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -181,6 +191,7 @@ function snapshot() {
     ...windows.folders,
   };
   return {
+    folders,
     sections: { ...windows.sections, files: collectFiles(folders), assistants: collectClients(folders) },
   };
 }
@@ -199,7 +210,9 @@ const installed = () => spawnSync('reg.exe', ['query', UNINSTALL_KEY], { stdio: 
 
 function needInstallers(...setups) {
   if (setups.some((setup) => !setup || !existsSync(setup))) throw new Error('Name the installer to test.');
-  if (installed()) throw new Error(`${PRODUCT} is installed. Uninstall it first: the test starts from a PC without it.`);
+  if (installed()) {
+    throw new Error(`${PRODUCT} is installed. Uninstall it first: the test starts from a PC without it.`);
+  }
 }
 
 /** Saves the two snapshots of one test in a folder of their own. */
@@ -268,19 +281,129 @@ async function run(setup, silent) {
   return report(compare(before, after, { silent }));
 }
 
+/** Where the app and Windows keep what the cases look at. */
+function thisPc() {
+  const { roaming, local, desktop, startMenu } = snapshot().folders;
+  const [dataFolder, cacheFolder] = [path.join(roaming, APP_ID), path.join(local, APP_ID)];
+  const kept = [dataFolder, cacheFolder, 'WTFSONOS contributors'].map((name) => name.toLowerCase());
+  return {
+    programFolder: path.join(local, PRODUCT),
+    dataFolder,
+    cacheFolder,
+    startMenuEntry: path.join(startMenu, `${PRODUCT}.lnk`),
+    desktopEntry: path.join(desktop, `${PRODUCT}.lnk`),
+    uninstallKey: UNINSTALL_KEY,
+    runKey: 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+    assistant: {
+      file: path.join(roaming, 'Claude', 'claude_desktop_config.json'),
+      config: { mcpServers: { other: { command: 'other.exe' } } },
+    },
+    // The user of the Windows Sandbox, which is thrown away when it closes.
+    disposable: os.userInfo().username === 'WDAGUtilityAccount',
+    settle: 10_000,
+    snapshot,
+    hasWebView: () =>
+      ['HKLM\\SOFTWARE\\WOW6432Node', 'HKCU\\Software'].some(
+        (root) =>
+          spawnSync('reg.exe', [
+            'query',
+            `${root}\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`,
+            ...['/v', 'pv'],
+          ]).status === 0,
+      ),
+    /** What an uninstall may leave when the person keeps the settings. */
+    isKept: (item) => kept.some((name) => item.toLowerCase().includes(name)),
+  };
+}
+
+const LOOPBACK = ['HKCU\\Environment', '/v', 'WTFSONOS_LOOPBACK_ONLY'];
+
+async function cases(setup, oldSetup) {
+  needInstallers(setup, ...(oldSetup ? [oldSetup] : []));
+  const pc = thisPc();
+  const folders = [pc.programFolder, pc.dataFolder, pc.cacheFolder, pc.assistant.file];
+  if (folders.some((folder) => existsSync(folder))) {
+    throw new Error('This PC is in use: it has settings of WTFSONOS or of Claude Desktop. Take a clean one, see `pack`.');
+  }
+  const { runCases } = await import('./cases.mjs');
+  // For the app that the installer starts, which gets the environment of Windows and not ours.
+  process.env.WTFSONOS_LOOPBACK_ONLY = '1';
+  execFileSync('setx.exe', ['WTFSONOS_LOOPBACK_ONLY', '1'], { stdio: 'ignore' });
+  let results;
+  try {
+    results = await runCases(path.resolve(setup), pc, { oldSetup: oldSetup && path.resolve(oldSetup) });
+  } finally {
+    spawnSync('reg.exe', ['delete', ...LOOPBACK, '/f'], { stdio: 'ignore' });
+  }
+  const failed = results.filter(({ result }) => result.startsWith('FAILED')).length;
+  const skipped = results.filter(({ result }) => result.startsWith('not tested')).length;
+  console.log(`\n${results.length} cases: ${failed} failed, ${skipped} not tested.`);
+  return failed ? 1 : 0;
+}
+
+/** The Windows Sandbox opens such a file: a clean Windows with our folder in it. */
+export const sandbox = (folder, online) => `<Configuration>
+  <Networking>${online ? 'Enable' : 'Disable'}</Networking>
+  <AudioInput>Disable</AudioInput>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>${folder.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</HostFolder>
+      <SandboxFolder>C:\\acceptance</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>cmd.exe /c start "" cmd.exe /k C:\\acceptance\\start.cmd ${online ? 'online' : 'offline'}</Command>
+  </LogonCommand>
+</Configuration>
+`;
+
+/** Everything the cases need on a PC that has nothing of ours. */
+export function pack(folder, setup, oldSetup) {
+  for (const file of [setup, oldSetup]) {
+    if (file !== undefined && !existsSync(file)) throw new Error(`There is no ${file}.`);
+  }
+  mkdirSync(folder, { recursive: true });
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const name of ['acceptance.mjs', 'cases.mjs', 'preview.mjs', 'snapshot.ps1', 'window.ps1']) {
+    copyFileSync(path.join(here, name), path.join(folder, name));
+  }
+  copyFileSync(process.execPath, path.join(folder, 'node.exe'));
+  copyFileSync(setup, path.join(folder, 'new-setup.exe'));
+  if (oldSetup) copyFileSync(oldSetup, path.join(folder, 'old-setup.exe'));
+  const command = `node.exe acceptance.mjs cases new-setup.exe${oldSetup ? ' old-setup.exe' : ''}`;
+  writeFileSync(
+    path.join(folder, 'start.cmd'),
+    ['@echo off', 'cd /d "%~dp0"', 'echo Testing. The result goes to result-%1.txt', `${command} > result-%1.txt 2>&1`, 'type result-%1.txt', ''].join('\r\n'),
+  );
+  writeFileSync(path.join(folder, 'online.wsb'), sandbox(path.resolve(folder), true));
+  writeFileSync(path.join(folder, 'offline.wsb'), sandbox(path.resolve(folder), false));
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const silent = args.includes('--silent');
-  const [command, first, second] = args.filter((arg) => arg !== '--silent');
+  const [command, first, second, third] = args.filter((arg) => arg !== '--silent');
   const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
   if (command === 'snapshot' && first) writeFileSync(first, JSON.stringify(snapshot(), null, 2));
   else if (command === 'compare' && second) process.exitCode = report(compare(read(first), read(second), { silent }));
   else if (command === 'upgrade') process.exitCode = await upgrade(first, second);
+  else if (command === 'cases') process.exitCode = await cases(first, second);
+  else if (command === 'pack' && second) pack(first, second, third);
   else if (command === 'run') process.exitCode = await run(first, silent);
   else {
-    console.error('Usage: acceptance.mjs run <setup.exe> [--silent] | upgrade <old> <new> | snapshot <file> | compare <before> <after> [--silent]');
+    console.error(
+      'Usage: acceptance.mjs pack <folder> <setup.exe> [<old>] | cases <setup.exe> [<old>] | run <setup.exe> [--silent]' +
+        ' | upgrade <old> <new> | snapshot <file> | compare <before> <after> [--silent]',
+    );
     process.exitCode = 2;
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  // Not awaited: cases.mjs needs this module, and would wait for it forever.
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

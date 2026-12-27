@@ -3,6 +3,7 @@
 //! folders. Firewall rules need an administrator, so `installer/hooks.nsh` handles those.
 
 use std::{
+    io::Write as _,
     path::{Path, PathBuf},
     process::ExitCode,
     time::Duration,
@@ -107,18 +108,32 @@ pub fn run() -> ExitCode {
     let failures = match clean_this_pc() {
         Ok(failures) => failures,
         Err(error) => {
-            println!("{error}");
+            tell(&[&error.to_string()]);
             return ExitCode::FAILURE;
         }
     };
     for Failure { step, error, .. } in &failures {
         tracing::warn!("clean-up of {step} failed: {error}");
     }
-    let by_hand: Vec<_> = failures.iter().flat_map(|failure| &failure.by_hand).collect();
-    for line in &by_hand {
-        println!("{line}");
-    }
+    let by_hand: Vec<&str> =
+        failures.iter().flat_map(|failure| &failure.by_hand).map(String::as_str).collect();
+    tell(&by_hand);
     if by_hand.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Nothing can be done when the uninstaller does not listen.
+fn tell(lines: &[&str]) {
+    let _ = std::io::stdout().write_all(&for_uninstaller(lines));
+}
+
+/// As UTF-16, which the uninstaller recognizes. It would take UTF-8 for the code page of this PC, and
+/// the names of sound outputs would lose their accents.
+fn for_uninstaller(lines: &[&str]) -> Vec<u8> {
+    lines
+        .iter()
+        .flat_map(|line| line.encode_utf16().chain("\r\n".encode_utf16()))
+        .flat_map(u16::to_le_bytes)
+        .collect()
 }
 
 fn clean_this_pc() -> Result<Vec<Failure>> {
@@ -507,6 +522,12 @@ mod tests {
         let lines = sound.left_over();
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("Its own name is \"Digital Output\""), "{lines:?}");
+    }
+
+    #[test]
+    fn the_uninstaller_is_told_in_utf_16() {
+        assert_eq!(for_uninstaller(&["é", "a"]), b"\xe9\0\r\0\n\0a\0\r\0\n\0");
+        assert!(for_uninstaller(&[]).is_empty());
     }
 
     #[test]

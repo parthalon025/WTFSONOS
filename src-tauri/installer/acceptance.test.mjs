@@ -2,13 +2,13 @@
 // this PC.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { collectClients, collectFiles, compare, compareUpgrade } from './acceptance.mjs';
+import { collectClients, collectFiles, compare, compareUpgrade, pack } from './acceptance.mjs';
 
 let root;
 let folders;
@@ -148,4 +148,27 @@ test('the compare command exits with 1 on a difference', () => {
   const failed = cli(same, other);
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /added +registry: .*WTFSONOS/);
+});
+
+test('the packed test starts on a PC that has nothing of ours', () => {
+  const [setup, folder] = [path.join(root, 'setup.exe'), path.join(root, 'a & b')];
+  write(setup, 'installer');
+  assert.throws(() => pack(folder, setup, path.join(root, 'missing.exe')), /There is no/);
+  pack(folder, setup);
+  // With the Node.js in the folder, and no other.
+  const run = spawnSync(path.join(folder, 'node.exe'), ['acceptance.mjs'], { cwd: folder, encoding: 'utf8', env: {} });
+  assert.match(run.stderr, /^Usage/);
+  // Every file that a packed script needs from this folder is packed too.
+  const packed = readdirSync(folder);
+  for (const name of packed.filter((file) => file.endsWith('.mjs'))) {
+    const text = readFileSync(path.join(folder, name), 'utf8');
+    for (const [, needed] of text.matchAll(/(?:from |import\()'\.\/([\w.]+)'/g)) {
+      assert.ok(packed.includes(needed), `${name} needs ${needed}`);
+    }
+  }
+  assert.match(readFileSync(path.join(folder, 'start.cmd'), 'utf8'), /node\.exe acceptance\.mjs cases new-setup\.exe > /);
+  const offline = readFileSync(path.join(folder, 'offline.wsb'), 'utf8');
+  assert.match(offline, /<Networking>Disable</);
+  assert.match(offline, /<HostFolder>.*a &amp; b<\/HostFolder>/);
+  assert.match(readFileSync(path.join(folder, 'online.wsb'), 'utf8'), /<Networking>Enable</);
 });

@@ -16,7 +16,8 @@ The first version, 0.1.0.
 - A local MCP server for AI assistants, with a volume cap they cannot change, and a switch for each assistant to use Sonos 27mcp.
 - Three first steps: find the icon, find the rooms, press play.
 - Automatic updates from the published releases on GitHub, with a switch. They wait until the app is idle, are checked against a signature, and the previous version comes back when the new one does not start.
-- Per-user installer with one button that needs no administrator rights, repairs and updates in place, and an uninstall that restores what the app changed.
+- Per-user installer with one button that needs no administrator rights, and repairs and updates in place. A failed or interrupted install leaves the version you had.
+- An uninstall that asks one question, keeps your settings or removes everything, and restores what the app changed.
 
 ### Not in this version yet
 

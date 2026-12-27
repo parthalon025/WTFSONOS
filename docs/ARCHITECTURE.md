@@ -186,10 +186,6 @@ These calls are written but offered nowhere, because no real speaker has confirm
 - **Creating a favorite** (`CreateObject` on `FV:2`): `add_favorite` and `add_playing_to_favorites`. When it is confirmed, add the button to `ItemList.tsx` and `playing.tsx` and the action to `manage_playlists`.
 - **A clip of our own through the clip service** (`clipType` `CUSTOM`). Spoken text is therefore played the other way, with the music put back afterwards. The built-in chime does use the service.
 
-### Not built yet
-
-Issue 1 also describes an install that survives an interruption (73), and the "We are breaking up" uninstall window (75 and 76).
-
 ## Lanes and file ownership
 
 Edit only your own files. For anything else, make the smallest change that works and report it.
@@ -215,9 +211,17 @@ Put new tests in a new file for your lane, for example `crates/core/tests/playba
 
 | File | Does |
 |---|---|
-| `hooks.nsh`, `decide.nsh` | The one page of the installer, which installs, repairs or updates in place and refuses an older version. Before an uninstall: ends the app, runs `--uninstall-cleanup`, says what could not be undone, offers to delete firewall rules. An update skips all of it |
+| `hooks.nsh` | The pages of the installer and the uninstaller, and what they do. Before an uninstall: ends the app, runs `--uninstall-cleanup`, says what could not be undone, offers to delete firewall rules. An update skips all of it |
+| `decide.nsh` | Whether running the installer is an install, a repair, an update or a refusal |
+| `place.nsh` | Puts the program in its folder in one step, so that an interruption leaves the old version or nothing |
+| `look.nsh`, `fonts/` | How the pages look, and what screen readers say |
+| `build.mjs` | Builds the installer, without the paths of the PC that builds it |
+| `preview.nsi`, `preview.mjs`, `window.ps1` | The same pages with sections that do nothing, to look at and to test |
 | `licenses.mjs` | Writes `THIRD-PARTY-LICENSES.txt`. Run it after adding a dependency: CI fails when it is out of date |
-| `acceptance.mjs`, `snapshot.ps1` | Compares Windows before an install and after the uninstall, and before and after an update. Run by hand |
+| `acceptance.mjs`, `snapshot.ps1` | Compares Windows before an install and after the uninstall, and before and after an update. `pack` makes a folder that runs `cases.mjs` on a clean PC |
+| `cases.mjs` | Every kind of install and uninstall in the specification, with the real installer and without a person |
+
+Our pages come before those of Tauri's template and end the program themselves, so the template's never show. With `/P`, which the updater uses, only the progress page shows; with `/S`, nothing does. An installed program is replaced in `NSIS_HOOK_PREINSTALL`: the template's own copy then finds the same file and skips it.
 
 `cleanup.rs` undoes what the app changes outside its own folders. **A new change to Windows needs its undo there, and in `acceptance.mjs` if that does not record it yet.**
 
@@ -249,10 +253,10 @@ node scripts/check.mjs --update-bindings  rewrite bindings.ts
 |---|---|
 | rust | `cargo fmt --check`, clippy with warnings denied, all Rust tests, which include the check that `bindings.ts` is current |
 | ui | types, ESLint, Prettier, Vitest, token lint, and a check of layout and high contrast in the installed Edge or Chrome |
-| repo | private-data scan, its tests, and the tests of the release manifest, of the installer's decision and of the acceptance comparison |
+| repo | private-data scan, its tests, the tests of the release manifest and of the acceptance comparison, and the tests of the installer: they open its preview for about a minute, and are skipped until `build.mjs` has fetched NSIS once |
 
 Use the script rather than plain `cargo` in Git Bash: Git's own `link` program hides the one Rust needs, and the script works around it. In PowerShell plain `cargo` works. Set `CARGO_TARGET_DIR` to a folder of your own when several lanes build at once.
 
 The token lint rejects raw colours, sizes and durations outside `ui/src/styles/tokens.css`. The private-data scan rejects addresses, speaker ids, hardware addresses, e-mail addresses and Windows user names, in files, and in the messages and contents of unpushed commits. It cannot know room names: list those in a file outside git and point `WTFSONOS_PRIVATE_WORDS` at it.
 
-To build the program: `npm run build` in `ui/`, then `cargo build -p wtfsonos --features custom-protocol`. To try it without speakers, start it with `WTFSONOS_LOOPBACK_ONLY=1`, with `APPDATA` set to an empty folder, and add a player of a running `FakeHousehold` by address.
+To build the installer: `node src-tauri/installer/build.mjs`. To build only the program: `npm run build` in `ui/`, then `cargo build -p wtfsonos --features custom-protocol`. To try it without speakers, start it with `WTFSONOS_LOOPBACK_ONLY=1`, with `APPDATA` set to an empty folder, and add a player of a running `FakeHousehold` by address.
