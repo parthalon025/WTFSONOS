@@ -542,6 +542,29 @@ async fn a_route_is_saved_renames_the_output_and_can_be_undone() {
     assert_eq!(pc.saved(), PcAudioRestore::default());
 }
 
+/// Seen on a real PC: the sound driver does it whenever the default output changes.
+#[tokio::test(start_paused = true)]
+async fn a_name_that_a_driver_takes_away_comes_back_and_a_persons_own_stays() {
+    let pc = without_route().await;
+    let route = PcAudioRoute {
+        output: SPARE.into(),
+        room: pc.room.id(),
+        rename_output: true,
+        only_this_room: false,
+    };
+    pc.sound.set_route(Some(route)).await.unwrap();
+    for _ in 0..2 {
+        pc.devices.set_name(&SPARE.into(), "Digital Output").unwrap();
+        seconds(7).await;
+        assert_eq!(pc.devices.name_of(SPARE), "Boathouse");
+    }
+    pc.devices.set_name(&SPARE.into(), "My speaker").unwrap();
+    seconds(20).await;
+    assert_eq!(pc.devices.name_of(SPARE), "My speaker");
+    pc.sound.set_route(None).await.unwrap();
+    assert_eq!(pc.devices.name_of(SPARE), "Digital Output");
+}
+
 /// After an uninstall that kept the settings: it gave the output its own name back.
 #[tokio::test(start_paused = true)]
 async fn an_output_that_lost_the_name_of_its_room_gets_it_again() {
