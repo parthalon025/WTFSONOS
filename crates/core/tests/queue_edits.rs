@@ -776,22 +776,34 @@ impl Setup {
 async fn the_last_press_wins() {
     for round in 0..20 {
         let s = setup(&upto(8), 1, &[101, 102]).await;
-        let after = |wait: u64| tokio::time::sleep(Duration::from_millis(wait));
-        let jump = async |index: u32, wait: u64| {
-            after(wait).await;
+        // On a busy PC several timers can end together, and then say nothing about the order.
+        let pressed = std::cell::Cell::new(0);
+        let press = async |number: u32, wait: u64| {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            while pressed.get() != number {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            pressed.set(number + 1);
+        };
+        let jump = async |number: u32, index: u32, wait: u64| {
+            press(number, wait).await;
             s.c.play_queue_position(s.room(), index, None).await.unwrap();
         };
-        tokio::join!(jump(2, 0), jump(4, 3 + round % 7), jump(6, 12 + round % 11));
+        tokio::join!(jump(0, 2, 0), jump(1, 4, 3 + round % 7), jump(2, 6, 12 + round % 11));
         assert_eq!(s.at(), 6, "round {round}");
 
         // Kinds of music that take a different time to look up and to start.
-        let play = async |item: &str, wait: u64| {
-            after(wait).await;
+        let play = async |number: u32, item: &str, wait: u64| {
+            press(number, wait).await;
             s.c.play_item(s.room(), item.into(), PlayMode::Replace).await.unwrap();
         };
-        tokio::join!(play(PLAYLIST, 0), play("FV:2/1", 2 + round % 5), jump(1, 9 + round % 9));
+        tokio::join!(
+            play(3, PLAYLIST, 0),
+            play(4, "FV:2/1", 2 + round % 5),
+            jump(5, 1, 9 + round % 9)
+        );
         assert!(s.source().starts_with("x-rincon-queue:"), "round {round}: {}", s.source());
-        tokio::join!(play("FV:2/1", 0), jump(0, 1), play("FV:2/1", 9 + round % 9));
+        tokio::join!(play(6, "FV:2/1", 0), jump(7, 0, 1), play(8, "FV:2/1", 9 + round % 9));
         assert!(s.source().starts_with("x-rincon-mp3radio:"), "round {round}: {}", s.source());
     }
 }
