@@ -1,4 +1,4 @@
-![A movie palace at night. Its marquee says WTFSONOS, and below it: Windows Theatrical For Windows.](assets/logo/banner.webp)
+![A colored pencil sketch of a theater stage. A speaker stands in the spotlight under a sign with light bulbs that says WTFSONOS, and a board below it: Windows Theatrical For Windows.](assets/logo/banner.webp)
 
 <img src="assets/logo/logo.webp" width="150" align="right" alt="The WTFS logo">
 
