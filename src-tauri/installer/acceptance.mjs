@@ -38,6 +38,8 @@ export const IGNORED = [
   { section: 'registry', pattern: /\\Explorer\\(FeatureUsage|UserAssist|RecentDocs|ComDlg32)\\/i },
   { section: 'registry', pattern: /\\AppCompatFlags\\Compatibility Assistant\\Store/i },
   { section: 'registry', pattern: /\\Search\\RecentApps\\/i },
+  // The lists of apps for Windows Backup and the Start menu, on a PC with a real user.
+  { section: 'registry', pattern: /\\CurrentVersion\\(AppListBackup|CloudStore|Start\\TileProperties)\\/i },
   // Windows Security, which signs itself up for notifications some minutes after Windows starts.
   { section: 'registry', pattern: /\\PushNotifications\\Backup\\Microsoft\.SecHealthUI_\w+!SecHealthUI$/i },
   // The sender of Windows' own messages about startup apps, of any program.

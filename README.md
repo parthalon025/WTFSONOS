@@ -34,7 +34,7 @@ The rooms and tracks in these pictures are made up.
 - **PC sound:** choose a Sonos room as a Windows output.
 - **Windows:** tray flyout, full window, mini player, hotkeys and media keys, light and dark, keyboard and screen reader.
 - **AI assistants:** a local MCP server with a volume cap that assistants cannot change.
-- **Clean:** no account, no tracking, one-button install, and an uninstall that leaves nothing behind.
+- **Clean:** no account, no tracking, one-button install, and an uninstall that takes back everything the app did. Only [records that Windows itself keeps](#remove-everything) stay.
 
 What comes next is in the [issues](https://github.com/parthalon025/WTFSONOS/issues).
 
@@ -134,7 +134,7 @@ Removing everything takes away the program and its shortcuts, your settings and 
 What stays:
 
 - What you saved on the speakers themselves: playlists, favorites, alarms, groups and sound settings.
-- Records Windows keeps about every program it has run.
+- Records Windows keeps about every program it has run, such as its lists for Windows Backup and the Start menu.
 
 **Silent removal**, for example by an administrator, run as the user who installed it:
 
