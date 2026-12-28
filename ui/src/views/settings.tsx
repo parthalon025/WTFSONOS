@@ -92,7 +92,11 @@ function About() {
           </dl>
         )}
       </Loaded>
-      <img className="logo" src={logo} alt="WTFS on a theater sign framed by light bulbs, in colored pencil" />
+      <img
+        className="logo"
+        src={logo}
+        alt="WTFS on a theater sign framed by light bulbs, in colored pencil"
+      />
       <p>WTFSONOS is unofficial and open source (MIT). It is not affiliated with Sonos, Inc.</p>
       <p className="muted small">It talks to your speakers on your own network. No account, no tracking.</p>
       <div className="row">
