@@ -4,11 +4,39 @@
 
 # WTFSONOS
 
+[![Release](https://img.shields.io/github/v/release/parthalon025/WTFSONOS?color=E8721A)](https://github.com/parthalon025/WTFSONOS/releases/latest)
+[![Checks](https://github.com/parthalon025/WTFSONOS/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/parthalon025/WTFSONOS/actions/workflows/checks.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0A0A0A)](LICENSE)
+![Windows 11](https://img.shields.io/badge/Windows-11-0A0A0A)
+[![MCP server](https://img.shields.io/badge/MCP-server-0A0A0A)](#ai-assistants-mcp)
+
 **Windows Theatrical For Windows**: a Sonos controller that lives next to the Windows clock.
 
 It finds your speakers on your own network and controls rooms, groups, playback, volume, sound, the queue, playlists, favorites and alarms. It can play your PC's sound on a speaker, and AI assistants can use it through MCP. There is no account and no cloud.
 
 > **Unofficial.** WTFSONOS is not affiliated with, endorsed by or supported by Sonos, Inc. "Sonos" is a trademark of Sonos, Inc.
+
+[**Download**](https://github.com/parthalon025/WTFSONOS/releases/latest) · [Install](#install) · [Use](#use) · [AI assistants](#ai-assistants-mcp) · [Privacy](#privacy) · [Contribute](CONTRIBUTING.md)
+
+![The full window with rooms, a group and volume sliders, in the dark theme](assets/screenshots/rooms-dark.webp)
+
+| The flyout beside the clock | Sound settings, light theme |
+|---|---|
+| <img src="assets/screenshots/flyout-dark.webp" height="380" alt="The flyout with rooms and volume"> | <img src="assets/screenshots/sound-light.webp" height="380" alt="Bass, treble, loudness, Night Sound and Speech Enhancement"> |
+
+The rooms and tracks in these pictures are made up.
+
+## Features
+
+- **Rooms:** group, ungroup, move the music, save groups and presets.
+- **Music:** queue, Sonos playlists, favorites, radio, your own library, and pasted Spotify, Apple Music, TIDAL or Deezer links.
+- **Sound:** volume for a room or a group, limits, EQ, Night Sound, Speech Enhancement, surrounds and sub.
+- **PC sound:** choose a Sonos room as a Windows output.
+- **Windows:** tray flyout, full window, mini player, hotkeys and media keys, light and dark, keyboard and screen reader.
+- **AI assistants:** a local MCP server with a volume cap that assistants cannot change.
+- **Clean:** no account, no tracking, one-button install, and an uninstall that leaves nothing behind.
+
+What comes next is in the [issues](https://github.com/parthalon025/WTFSONOS/issues).
 
 ## Install
 
@@ -124,7 +152,7 @@ netsh advfirewall firewall delete rule name=all program="$env:LOCALAPPDATA\WTFSO
 
 ## Development
 
-You need Rust, Node.js and the Visual Studio C++ build tools. `node scripts/check.mjs` runs every check. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organized.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to set up and send a change. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organized.
 
 | To | Run |
 |---|---|
