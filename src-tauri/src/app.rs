@@ -60,7 +60,6 @@ pub fn context<R: Runtime>() -> Context<R> {
 /// Everything the real app and the tests share. The caller adds the [`AppState`].
 pub fn build<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(commands())
         .register_asynchronous_uri_scheme_protocol(art::SCHEME, art::respond)
         .on_window_event(window::on_event)

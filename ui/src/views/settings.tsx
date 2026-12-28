@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import geistLicense from '../../node_modules/@fontsource-variable/geist/LICENSE?raw';
 import geistMonoLicense from '../../node_modules/@fontsource-variable/geist-mono/LICENSE?raw';
+import logo from '../../../assets/logo/logo.webp';
 import { Button, Segments, Select, Switch } from '../components/controls';
 import { Code, Confirm, Empty, Loaded, Loading } from '../components/feedback';
 import {
@@ -91,6 +92,7 @@ function About() {
           </dl>
         )}
       </Loaded>
+      <img className="logo" src={logo} alt="WTFS in lights on a stage, with sound waves behind it" />
       <p>WTFSONOS is unofficial and open source (MIT). It is not affiliated with Sonos, Inc.</p>
       <p className="muted small">It talks to your speakers on your own network. No account, no tracking.</p>
       <div className="row">

@@ -1,3 +1,7 @@
+![A movie palace at night. Its marquee says WTFSONOS, and below it: Windows Theatrical For Windows.](assets/logo/banner.webp)
+
+<img src="assets/logo/logo.webp" width="150" align="right" alt="The WTFS logo">
+
 # WTFSONOS
 
 **Windows Theatrical For Windows**: a Sonos controller that lives next to the Windows clock.
@@ -5,8 +9,6 @@
 It finds your speakers on your own network and controls rooms, groups, playback, volume, sound, the queue, playlists, favorites and alarms. It can play your PC's sound on a speaker, and AI assistants can use it through MCP. There is no account and no cloud.
 
 > **Unofficial.** WTFSONOS is not affiliated with, endorsed by or supported by Sonos, Inc. "Sonos" is a trademark of Sonos, Inc.
-
-In development: no version is released yet. The specification is [issue 1](https://github.com/parthalon025/WTFSONOS/issues/1).
 
 ## Install
 
@@ -139,18 +141,8 @@ The acceptance tests record files, registry, startup entries, sound outputs, fir
 
 The version stands in two files, `ui/package.json` and `Cargo.toml` under `[workspace.package]`. Change both: the checks and the release fail while they differ, because every installed copy would take such an update back.
 
-A tag `vX.Y.Z` that matches the version makes a draft release with the installer, its signature for the updater, `latest.json` and the SHA-256 sum. Test the installer, then publish the draft: from then on, installed copies update themselves to it. A tag with a hyphen, such as `v1.0.0-beta.1`, makes a pre-release, which they never take.
-
-The workflow stops at once while one of these is missing:
-
-| What | Where |
-|---|---|
-| Private key for updates | Repository secret `TAURI_SIGNING_PRIVATE_KEY` |
-| Its password | Repository secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
-| Public key | `plugins.updater.pubkey` in `src-tauri/tauri.conf.json` |
-
-The owner of the repository makes the key once, with `ui\node_modules\.bin\tauri.cmd signer generate -w <a file outside the repository>`. The content of that file is the first secret, and the content of the `.pub` file beside it is the public key. Keep a copy of the private key in a safe place: without it, installed copies can never be updated again.
+A tag `vX.Y.Z` that matches the version makes a draft release with the installer, `latest.json` and the SHA-256 sum. No key or secret is needed: installed copies take an installer only from this repository, over HTTPS, and only with the checksum in `latest.json`. Test the installer, then publish the draft: from then on, installed copies update themselves to it. A tag with a hyphen, such as `v1.0.0-beta.1`, makes a pre-release, which they never take.
 
 ## License
 
-[MIT](LICENSE). The software WTFSONOS includes is listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+[MIT](LICENSE). The logo and banner were made with Higgsfield, an AI image service. They are not marks of Sonos. The software WTFSONOS includes is listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

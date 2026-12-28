@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/fake-sonos", "crates/mcp", "crates/pc-audio", "src-tauri"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -23,16 +23,16 @@ reqwest = { version = "0.13.5", default-features = false }
 rmcp = { version = "3.17.0", features = ["server", "macros", "schemars", "transport-io"] }
 roxmltree = "0.21.3"
 schemars = "1.2.3"
+semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 socket2 = "0.6.7"
 tauri = { version = "2.13.1", features = ["tray-icon", "image-ico"] }
 tauri-build = "2.8.1"
 auto-launch = "0.6.1"
 tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-single-instance = "2.5.5"
-# It brings no TLS of its own: it shares reqwest with the core, which uses the one of Windows.
-tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["system-proxy"] }
 tempfile = "3.27.0"
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

@@ -2,6 +2,8 @@
 // shows them again.
 import { useEffect, useId, useRef, useState } from 'react';
 
+import logo from '../../../assets/logo/logo.webp';
+
 import { Button, focusHeading } from '../components/controls';
 import { Art, GroupPicker, GroupVolume, PlayButton } from '../components/playback';
 import type { System } from '../contract';
@@ -12,6 +14,7 @@ import { NoSpeakers, Searching, UpnpOff } from './status';
 function FindIcon() {
   return (
     <div className="stack">
+      <img className="logo" src={logo} alt="" />
       <h2>WTFSONOS lives beside the clock</h2>
       <p>Look for the WTFS icon there. Click it to open this window, and click elsewhere to close it.</p>
       <p>Not there? Click the small arrow beside the clock: new icons start behind it.</p>

@@ -26,16 +26,10 @@
       "freezePrototype": true
     }
   },
-  "plugins": {
-    "updater": {
-      "pubkey": "",
-      "requireSignedVersion": true
-    }
-  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["../assets/icon/wtfs-1024.png", "../assets/icon/wtfs.ico"],
+    "icon": ["../assets/icon/wtfs-256.png", "../assets/icon/wtfs.ico"],
     "publisher": "WTFSONOS contributors",
     "license": "MIT",
     "licenseFile": "../LICENSE",

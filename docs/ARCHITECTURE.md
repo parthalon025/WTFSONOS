@@ -187,7 +187,7 @@ The tray app calls `pc_audio::start`. The MCP server is another process, so it c
 
 ### Updates
 
-`src-tauri/src/updates/` looks once a day and installs when nobody uses the app. `tauri-plugin-updater` asks GitHub, downloads and checks the signature. We do not use its `install`, which ends the app and leaves nobody to see whether the new version starts:
+`src-tauri/src/updates/` looks once a day and installs when nobody uses the app. `release.rs` asks GitHub, downloads and checks the SHA-256 checksum. We do not use Tauri's updater plugin: it wants a signing key, which the owner decided against, and its `install` ends the app and leaves nobody to see whether the new version starts:
 
 1. The app copies its program and data files to `%LOCALAPPDATA%\<app id>\updates`, starts a copy of itself from there, the guard, and ends.
 2. The guard waits until no process runs the installed program, and runs the installer with `/S /UPDATE`.
@@ -200,8 +200,8 @@ The number that the app writes in step 3 comes from `Cargo.toml`, and the one th
 If the PC loses power between steps 2 and 4, nobody goes back. Running an installer again repairs that.
 
 - An assistant is connected while another process runs our program file. This needs no word from the MCP server, so it also counts servers of an older version.
-- A copy updates itself only when Tauri packed it into an installer, it runs from the folder that Windows lists, and `plugins.updater.pubkey` is set. Any other copy is only told.
-- `WTFSONOS_LOOPBACK_ONLY=1` switches the whole thing off. `tests/updates.rs` uses a release server on 127.0.0.1 and stand-ins for the installer and the program (`examples/stand_in.rs`). No signing key is in the repository: the tests use the public test data of the updater plugin and of minisign.
+- A copy updates itself only when Tauri packed it into an installer and it runs from the folder that Windows lists. Any other copy is only told.
+- `WTFSONOS_LOOPBACK_ONLY=1` switches the whole thing off. `tests/updates.rs` uses a release server on 127.0.0.1 and stand-ins for the installer and the program (`examples/stand_in.rs`).
 - A file that the installer puts beside the program must be in `BESIDE` in `trial.rs`. A test checks it.
 
 ### Assistants

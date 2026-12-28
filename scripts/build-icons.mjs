@@ -1,5 +1,5 @@
 // Draws the WTFS icon set into assets/icon. Run: npm i --no-save @resvg/resvg-js && node scripts/build-icons.mjs
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';
 
 const INK = '#0A0A0A', PAPER = '#FAFAFA', MARK = '#E8721A';
@@ -20,13 +20,11 @@ const strokes = (d, colour, width) =>
 const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">${body}</svg>`;
 const tile = `<rect width="256" height="256" rx="56" fill="${INK}"/>`;
 
-// 64 px and up: the word above a soundbar with an orange status light.
-function large() {
-  const d = letter('W', 34, 74, 58, 62) + letter('T', 107, 74, 36, 62) + letter('F', 160, 74, 25, 62) + letter('S', 199, 74, 26, 62);
-  let holes = '';
-  for (let x = 60; x <= 196; x += 13.6) for (const y of [174, 186]) holes += `<circle cx="${x.toFixed(1)}" cy="${y}" r="2.6" fill="${INK}"/>`;
-  return svg(tile + strokes(d, PAPER, 10) + `<rect x="34" y="160" width="188" height="40" rx="20" fill="${PAPER}"/>${holes}<circle cx="211" cy="180" r="4.5" fill="${MARK}"/>`);
-}
+// 64 px and up: the logo, a picture made with Higgsfield (assets/logo).
+const large = () => {
+  const picture = readFileSync(new URL('../assets/logo/logo.png', import.meta.url)).toString('base64');
+  return svg(`<image width="256" height="256" href="data:image/png;base64,${picture}"/>`);
+};
 // Under 64 px, and in the tray: WT over FS, which stays readable at 16 px.
 function small(colour, last, background) {
   const [a, b, w, h, s] = background ? [44, 146, 70, 66, 22] : [16, 146, 94, 90, 28];
@@ -47,7 +45,7 @@ function ico(images) {
 const save = (name, data) => writeFileSync(new URL(name, OUT), data);
 
 const big = large(), little = small(PAPER, MARK, true);
-save('wtfs.svg', big); save('wtfs-small.svg', little); save('wtfs-1024.png', png(big, 1024));
+save('wtfs-small.svg', little); save('wtfs-256.png', png(big, 256));
 save('wtfs.ico', ico([16, 20, 24, 32, 40, 48, 64, 128, 256].map((s) => [s, png(s < 64 ? little : big, s)])));
 for (const [name, colour] of [['tray-dark-taskbar', PAPER], ['tray-light-taskbar', INK]]) {
   const source = small(colour, MARK, false);

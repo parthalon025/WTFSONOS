@@ -17,7 +17,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use support::{Events, TestApp, invoke_from, start};
+use support::{Events, TestApp, start};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -32,20 +32,15 @@ use wtfsonos_core::{
     types::{Settings, Theme},
 };
 
-// Public test data of tauri-plugin-updater: the key, and a signature of `test` for version 2.0.0.
-const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE0OUVGNDc0NkZBNkU2RDcKUldUWDVxWnZkUFNlcERHV2cyYno4bjZBclFuQk13Z1FLMWdlVm9zb3JjYkx6Y3VuRCtLSitjWWU=";
 const PACKAGE: &[u8] = b"test";
-const SIGNED: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWDVxWnZkUFNlcFBGMnpzanZQL0wvVFF0QkxSbldSdmFxKzRvbUsxVUV1Z3RRcC9VU3JHaUkxdjc2MnNEeTNpZDNhb3I3YlJDOUVUeWVvdDZsTUhIcldvWjVoalVNMVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkxNjQ5MDUxCWZpbGU6cGF5bG9hZAl2ZXJzaW9uOjIuMC4wCkREcTJDTE9FbDVjUW1DMmVKUkhsblpQVlZpT1pzdTFDanBQS1FvZWk0QS9YQmZrRHFHTzBCK1FNcmNySGdFUTVxVjNtbmU3NXRkRldoSnBxVVhoOUFBPT0=";
-
-// Public test data of minisign: another key, and a signature of `test` that names no version.
-const OTHER_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgRTc2MjBGMTg0MkI0RTgxRgpSV1FmNkxSQ0dBOWk1M21sWWVjTzRJelQ1MVRHUHB2V3VjTlNDaDFDQk0wUVRhTG43M1k3R0ZPMw==";
-const SIGNED_WITHOUT_VERSION: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkKUlVRZjZMUkNHQTlpNTU5cjNnN1YxcU55SkRBcEdpcDhNZnFjYWRJZ1Q5Q3VoVjNFTWhIb04xbUdUa1VpZEYvejdTcmxRZ1hkeThvZmpiN2JOSkp5bERPb2NyQ284S0x6WndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNjMzNzAwODM1CWZpbGU6dGVzdAlwcmVoYXNoZWQKd0xNRGp5OUZMQXV4WjNxNE5sRXZrZ3R5aHJyMGd0VHU2S0M0S0JKZElUYmJPZUFpMXpCSVlvMHY0aVRndDhqSnBJaWRSSm5wOTRBQlFrSkFnQW9vQlE9PQ==";
+/// The SHA-256 checksum of `test`.
+const CHECKSUM: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 
 #[derive(Clone)]
 struct Published {
     version: &'static str,
     prerelease: bool,
-    signature: String,
+    checksum: String,
     package: Vec<u8>,
     /// Where the manifest says the installer is, instead of beside itself.
     elsewhere: Option<String>,
@@ -55,7 +50,7 @@ fn release(version: &'static str) -> Published {
     Published {
         version,
         prerelease: false,
-        signature: SIGNED.to_owned(),
+        checksum: CHECKSUM.to_owned(),
         package: PACKAGE.to_vec(),
         elsewhere: None,
     }
@@ -91,7 +86,7 @@ impl ReleaseServer {
     }
 
     fn source(&self) -> Source {
-        Source { repository: self.address.clone(), public_key: PUBLIC_KEY.to_owned() }
+        Source { repository: self.address.clone() }
     }
 
     fn requests(&self) -> Vec<String> {
@@ -131,7 +126,8 @@ async fn answer(
         let body = match file {
             "latest.json" => json!({
                 "version": version,
-                "platforms": { "windows-x86_64": { "url": url, "signature": release.signature } },
+                "url": url,
+                "sha256": release.checksum,
             })
             .to_string()
             .into_bytes(),
@@ -284,33 +280,22 @@ async fn without_a_release_the_app_says_that_it_could_not_find_out() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_package_with_a_wrong_signature_is_never_installed() {
+async fn a_package_with_a_wrong_checksum_is_never_installed() {
     let changed = Published { package: b"changed".to_vec(), ..release("2.0.0") };
-    // A right signature, but of version 2.0.0: an old release offered as a new one.
-    let renamed = release("2.0.1");
-    let garbage = Published { signature: "bm90IGEgc2lnbmF0dXJl".to_owned(), ..release("2.0.0") };
-    let missing = Published { signature: String::new(), ..release("2.0.0") };
-    for bad in [changed, renamed, garbage, missing] {
+    let cut_off = Published { package: b"tes".to_vec(), ..release("2.0.0") };
+    let garbage = Published { checksum: "not a checksum".to_owned(), ..release("2.0.0") };
+    let missing = Published { checksum: String::new(), ..release("2.0.0") };
+    for bad in [changed, cut_off, garbage, missing] {
         let test = updating(vec![bad], FakeHost::default(), |_| {}).await;
         let status = test.told.next(|status| status["problem"] != Value::Null);
-        assert!(status["problem"].as_str().unwrap().contains("signature is not right"), "{status}");
+        assert!(status["problem"].as_str().unwrap().contains("checksum is not right"), "{status}");
         a_while().await;
         assert_eq!(test.host.installed(), []);
         assert_eq!(test.server.requests().len(), 3, "it is not fetched again at once");
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_signature_that_names_no_version_is_refused() {
-    let release = Published { signature: SIGNED_WITHOUT_VERSION.to_owned(), ..release("2.0.0") };
-    let server = ReleaseServer::start(vec![release]).await;
-    let source = Source { public_key: OTHER_PUBLIC_KEY.to_owned(), ..server.source() };
-    let (app, host) = (start().await, Arc::new(FakeHost::default()));
-    let told = app.events("update-changed");
-    tokio::spawn(updates::run(app.handle().clone(), host.clone(), source, FAST));
-    let status = told.next(|status| status["problem"] != Value::Null);
-    assert!(status["problem"].as_str().unwrap().contains("signature is not right"), "{status}");
-    assert_eq!(host.installed(), []);
+    // Written in capitals it is the same.
+    let capitals = Published { checksum: CHECKSUM.to_uppercase(), ..release("2.0.0") };
+    updating(vec![capitals], FakeHost::default(), |_| {}).await.until("installing");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -477,18 +462,6 @@ async fn an_installer_that_failed_is_tried_again_later_and_not_for_ever() {
     assert!(status["problem"].as_str().unwrap().contains("could not be installed"), "{status}");
     a_while().await;
     assert_eq!(test.host.installed(), []);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn no_window_can_use_the_updater_itself() {
-    let app = start().await;
-    for window in [&app.main, &app.mini] {
-        for command in ["check", "download", "install", "download_and_install"] {
-            let error = invoke_from(window, &format!("plugin:updater|{command}"), json!({}));
-            assert!(error.unwrap_err().to_string().contains("not allowed"), "{command}");
-        }
-    }
-    invoke_from(&app.mini, "get_update_status", json!({})).unwrap_err();
 }
 
 /// An installed stand-in for version 0.1.0 of the program, and the guard that replaces it.

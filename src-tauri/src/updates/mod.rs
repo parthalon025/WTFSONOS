@@ -112,7 +112,7 @@ pub async fn start<R: Runtime>(app: AppHandle<R>) {
     trial::clean_up(host.folder());
     // Tests and development builds may only reach 127.0.0.1.
     if !loopback_only() {
-        let source = Source::published(&app);
+        let source = Source::published();
         run(app.clone(), Arc::new(host), source, Pace::default()).await;
     }
 }
@@ -148,7 +148,7 @@ struct Worker<'a, R: Runtime> {
     /// The last check was answered.
     answered: bool,
     found: Option<Release>,
-    /// The installer of `found`, with a signature that was right.
+    /// The installer of `found`, with the checksum that the release names.
     package: Option<Vec<u8>>,
     idle_since: Option<Instant>,
     problem: Option<String>,
@@ -227,7 +227,7 @@ impl<R: Runtime> Worker<'_, R> {
 
     async fn check(&mut self) {
         let answer = tokio::select! {
-            answer = self.source.newest(self.app) => answer,
+            answer = self.source.newest() => answer,
             () = self.switched_off() => return,
         };
         match answer {

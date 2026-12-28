@@ -7,13 +7,28 @@
 
 !define PLACE_FOLDER "$INSTDIR\wtfsonos-new"
 
-; Sets the error flag when the program could not be written, and shows nothing.
+; Sets the error flag when the program could not be written, and shows nothing. Right after another
+; install, a virus scanner may still hold the folder that the other one deleted. A new one cannot take
+; its place until it lets go, so this tries for five seconds.
 !macro PlaceWrite
-  RMDir /r "${PLACE_FOLDER}"
-  ClearErrors
-  CreateDirectory "${PLACE_FOLDER}"
+  StrCpy $1 0
   SetOverwrite try
-  File "/oname=${PLACE_FOLDER}\${MAINBINARYNAME}.exe" "${MAINBINARYSRCPATH}"
+  ${Do}
+    RMDir /r "${PLACE_FOLDER}"
+    ClearErrors
+    CreateDirectory "${PLACE_FOLDER}"
+    File "/oname=${PLACE_FOLDER}\${MAINBINARYNAME}.exe" "${MAINBINARYSRCPATH}"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $1 $1 + 1
+    ${If} $1 >= 20
+      ; The checks above cleared the flag.
+      SetErrors
+      ${ExitDo}
+    ${EndIf}
+    Sleep 250
+  ${Loop}
   ; The template copies the program again. It must skip what is there already: its copy is not one
   ; step. The two have the same date, which is what `ifdiff` compares.
   SetOverwrite ifdiff
