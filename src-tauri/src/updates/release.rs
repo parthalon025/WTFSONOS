@@ -1,19 +1,25 @@
 //! Asks GitHub for the newest release, and downloads its installer. Nothing about this PC is sent.
+//!
+//! There is no signing key: the installer must have the SHA-256 checksum that the release names,
+//! and both come over HTTPS from the one repository that is compiled in.
 
 use std::time::Duration;
 
-use tauri::{AppHandle, Runtime};
-use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use reqwest::{Client, Response, StatusCode};
+use semver::Version;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 const ANSWER: Duration = Duration::from_secs(30);
 const DOWNLOAD: Duration = Duration::from_secs(15 * 60);
+/// Many times the size of the installer. What is larger is not one.
+const LARGEST_PACKAGE: usize = 200 * 1024 * 1024;
+const LARGEST_MANIFEST: usize = 64 * 1024;
 
 /// Where releases come from.
 pub struct Source {
     /// The address of the repository, without a slash at the end.
     pub repository: String,
-    /// What `tauri signer generate` wrote into the `.pub` file.
-    pub public_key: String,
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -24,79 +30,111 @@ pub enum Failure {
     Refused(String),
 }
 
+/// `latest.json` of a release, which `scripts/release-manifest.mjs` writes.
+#[derive(Deserialize)]
+struct Manifest {
+    version: Version,
+    url: String,
+    sha256: String,
+}
+
 impl Source {
-    /// The releases of this project, and the key in `tauri.conf.json`.
-    pub fn published<R: Runtime>(app: &AppHandle<R>) -> Self {
-        Self {
-            repository: env!("CARGO_PKG_REPOSITORY").to_owned(),
-            public_key: public_key(app).to_owned(),
-        }
+    /// The releases of this project.
+    pub fn published() -> Self {
+        Self { repository: env!("CARGO_PKG_REPOSITORY").to_owned() }
     }
 
     /// The newest release, if it is newer than this version. GitHub's `latest` address skips drafts
     /// and pre-releases.
-    pub async fn newest<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Option<Release>, Failure> {
+    pub async fn newest(&self) -> Result<Option<Release>, Failure> {
+        let client = Client::builder()
+            // Also refuses to be sent on to an address that is not encrypted.
+            .https_only(self.repository.starts_with("https:"))
+            .user_agent("wtfsonos-updater")
+            .build()
+            .map_err(|error| unreadable(&error))?;
         let address = format!("{}/releases/latest/download/latest.json", self.repository);
-        let secure = address.starts_with("https:");
-        let find = async {
-            app.updater_builder()
-                .endpoints(vec![address.parse()?])?
-                .pubkey(&self.public_key)
-                .timeout(ANSWER)
-                // Also refuses to be sent on to an address that is not encrypted.
-                .configure_client(move |client| client.https_only(secure))
-                .version_comparator(|current, release| {
-                    release.version > current && release.version.pre.is_empty()
-                })
-                .build()?
-                .check()
-                .await
-        };
-        let found: Result<Option<Update>, Error> = find.await;
-        let Some(mut update) = found.map_err(no_answer)? else { return Ok(None) };
-        update.timeout = Some(DOWNLOAD);
-        let expected = format!("{}/releases/download/v{}/", self.repository, update.version);
-        if !update.download_url.as_str().starts_with(&expected) {
+        let answer = client.get(address).timeout(ANSWER).send().await;
+        let answer = answer.map_err(|_| Failure::NoAnswer)?;
+        // No release yet.
+        if answer.status() != StatusCode::OK {
+            return Err(Failure::NoAnswer);
+        }
+        let body = read(answer, LARGEST_MANIFEST).await?.ok_or_else(|| unreadable(&"too long"))?;
+        let manifest: Manifest =
+            serde_json::from_slice(&body).map_err(|error| unreadable(&error))?;
+
+        let current = Version::parse(super::VERSION).map_err(|error| unreadable(&error))?;
+        if manifest.version <= current || !manifest.version.pre.is_empty() {
+            return Ok(None);
+        }
+        let expected = format!("{}/releases/download/v{}/", self.repository, manifest.version);
+        let file = manifest.url.strip_prefix(&expected);
+        if !file.is_some_and(|file| !file.is_empty() && !file.contains(['/', '\\', '?', '#', '%']))
+        {
             return Err(Failure::Refused(format!(
                 "Version {} was refused, because it is not a release of this project.",
-                update.version
+                manifest.version
             )));
         }
-        Ok(Some(Release(update)))
+        Ok(Some(Release {
+            version: manifest.version.to_string(),
+            url: manifest.url,
+            sha256: manifest.sha256.to_ascii_lowercase(),
+            client,
+        }))
     }
 }
 
 /// Being offline is no news. A release that cannot be read is a mistake of ours, so it goes to the log.
-fn no_answer(error: Error) -> Failure {
-    if !matches!(error, Error::Reqwest(_) | Error::ReleaseNotFound) {
-        tracing::warn!("the newest release cannot be read: {error}");
-    }
+fn unreadable(error: &dyn std::fmt::Display) -> Failure {
+    tracing::warn!("the newest release cannot be read: {error}");
     Failure::NoAnswer
 }
 
-/// Empty until the owner of the repository has made a key.
-pub fn public_key<R: Runtime>(app: &AppHandle<R>) -> &str {
-    let updater = app.config().plugins.0.get("updater");
-    updater.and_then(|updater| updater["pubkey"].as_str()).unwrap_or_default()
+/// The whole answer, or None when it is larger than that.
+async fn read(mut answer: Response, largest: usize) -> Result<Option<Vec<u8>>, Failure> {
+    let mut body = Vec::new();
+    while let Some(part) = answer.chunk().await.map_err(|_| Failure::NoAnswer)? {
+        if body.len() + part.len() > largest {
+            return Ok(None);
+        }
+        body.extend_from_slice(&part);
+    }
+    Ok(Some(body))
 }
 
 /// A newer version.
-pub struct Release(Update);
+pub struct Release {
+    version: String,
+    url: String,
+    sha256: String,
+    client: Client,
+}
 
 impl Release {
     pub fn version(&self) -> &str {
-        &self.0.version
+        &self.version
     }
 
-    /// The installer, after its signature proved right for this version.
+    /// The installer, after its checksum proved to be the one of this release.
     pub async fn download(&self) -> Result<Vec<u8>, Failure> {
-        self.0.download(|_, _| {}, || {}).await.map_err(|error| match error {
-            Error::Network(_) | Error::Reqwest(_) => Failure::NoAnswer,
-            // The signature is wrong, or made for another version.
-            _ => Failure::Refused(format!(
-                "Version {} was refused, because its signature is not right.",
-                self.version()
-            )),
+        let answer = self.client.get(&self.url).timeout(DOWNLOAD).send().await;
+        let answer = answer.map_err(|_| Failure::NoAnswer)?;
+        if answer.status() != StatusCode::OK {
+            return Err(Failure::NoAnswer);
+        }
+        let package = read(answer, LARGEST_PACKAGE).await?;
+        package.filter(|package| checksum(package) == self.sha256).ok_or_else(|| {
+            Failure::Refused(format!(
+                "Version {} was refused, because its checksum is not right.",
+                self.version
+            ))
         })
     }
+}
+
+/// SHA-256 in lower-case hexadecimal, as in `SHA256SUMS.txt`.
+fn checksum(package: &[u8]) -> String {
+    Sha256::digest(package).iter().map(|byte| format!("{byte:02x}")).collect()
 }

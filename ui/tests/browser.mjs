@@ -230,6 +230,15 @@ async function main() {
     for (const scheme of ['light', 'dark']) {
       for (const size of [FLYOUT, MAIN]) {
         await show(size, [{ name: 'prefers-color-scheme', value: scheme }], '.page.back');
+        // A main button under the mouse once took the background of the others, and kept its ink.
+        const at = await read(`(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(
+          document.querySelector('.page.back button').getBoundingClientRect())`);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+        assert.ok(
+          await read(`document.querySelector('.page.back button').matches(':hover')`),
+          'the mouse is over it',
+        );
+        await sleep(400);
         const pairs = await read(`['h2', 'p', 'button'].map((part) => {
           const found = document.querySelector('.page.back ' + part);
           const { color, backgroundColor } = getComputedStyle(found);

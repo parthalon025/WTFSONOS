@@ -15,7 +15,6 @@ use wtfsonos_mcp::clients::UserFolders;
 
 use super::{
     Host,
-    release::public_key,
     trial::{self, Plan},
 };
 use crate::{AppState, app_commands};
@@ -49,7 +48,6 @@ impl<R: Runtime> Host for ThisPc<R> {
     fn updates_itself(&self) -> bool {
         // Tauri marks the program that it packs into an installer.
         matches!(bundle_type(), Some(BundleType::Nsis))
-            && !public_key(&self.app).is_empty()
             && registered_folder().is_some_and(|folder| is_in(&self.program, &folder))
     }
 

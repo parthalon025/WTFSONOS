@@ -449,3 +449,9 @@ dialog::backdrop {
   border-bottom: var(--stroke-focus) solid var(--color-accent);
   font-size: var(--text-title);
 }
+
+.logo {
+  display: block;
+  width: var(--logo);
+  height: var(--logo);
+}

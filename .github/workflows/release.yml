@@ -1,13 +1,11 @@
 name: Release
 
-# A tag vX.Y.Z builds the installer, signs it for the updater, and drafts a release with its SHA-256
-# sum. A person runs the acceptance test on the installer and then publishes the draft. From then on
-# installed copies update themselves to it. A tag with a hyphen, such as v1.0.0-beta.1, makes a
+# A tag vX.Y.Z builds the installer and drafts a release with its SHA-256 sum. A person tests the
+# installer and then publishes the draft. From then on installed copies update themselves to it. A tag with a hyphen, such as v1.0.0-beta.1, makes a
 # pre-release, which they never take.
 #
-# It needs two repository secrets, TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
-# and the public key in src-tauri/tauri.conf.json. README.md, "Release", says how to make them. The
-# installer has no Windows certificate: that is another signature.
+# An installed copy takes an update only from this repository over HTTPS, and only with the checksum
+# that latest.json names. The installer has no Windows certificate.
 on:
   push:
     tags: ['v*']
@@ -20,24 +18,9 @@ jobs:
   ready:
     runs-on: ubuntu-latest
     steps:
-      - name: The secrets are there
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          missing=0
-          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::The repository secret $name is missing. README.md, \"Release\", says how to make it."
-              missing=1
-            fi
-          done
-          exit $missing
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The public key is there
-        run: node scripts/release-manifest.mjs --check-key
       - name: The tag matches the version of the interface and of the program
         run: node scripts/release-manifest.mjs --check-tag "$GITHUB_REF_NAME"
 
@@ -83,8 +66,7 @@ jobs:
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/SHA256SUMS.txt
 
-  # Only this job uses the key, and it runs no build script and none of the code that was built.
-  sign:
+  manifest:
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -95,30 +77,21 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
-        working-directory: ui
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: installer
           path: installer
-      - name: Sign for the updater
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: ui/node_modules/.bin/tauri signer sign --app-version "${GITHUB_REF_NAME#v}" installer/*-setup.exe
-      - name: Check the signature and write latest.json
+      - name: Write latest.json
         run: node scripts/release-manifest.mjs installer/*-setup.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update
           if-no-files-found: error
-          path: |
-            installer/*-setup.exe.sig
-            installer/latest.json
+          path: installer/latest.json
 
   # Only this job may write, and it runs none of the code that was built.
   draft:
-    needs: sign
+    needs: manifest
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -127,7 +100,7 @@ jobs:
         with:
           merge-multiple: true
       - run: >
-          gh release create "$GITHUB_REF_NAME" *-setup.exe *-setup.exe.sig latest.json SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *-setup.exe latest.json SHA256SUMS.txt
           --repo "$GITHUB_REPOSITORY" --draft --verify-tag
           ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
           --title "WTFSONOS $GITHUB_REF_NAME"

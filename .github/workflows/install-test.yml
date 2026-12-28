@@ -4,6 +4,7 @@ name: Install test
 # afterwards, and fails when anything is left behind.
 on:
   pull_request:
+    paths-ignore: ['**/*.md', 'assets/screenshots/**', '.github/ISSUE_TEMPLATE/**', '.github/*.md', '.github/dependabot.yml']
   workflow_dispatch:
 
 permissions:

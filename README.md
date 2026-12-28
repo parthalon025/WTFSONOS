@@ -1,4 +1,14 @@
+![A colored pencil sketch of a theater stage. A speaker stands in the spotlight under a sign with light bulbs that says WTFSONOS, and a board below it: Windows Theatrical For Windows.](assets/logo/banner.webp)
+
+<img src="assets/logo/logo.webp" width="150" align="right" alt="The WTFS logo">
+
 # WTFSONOS
+
+[![Release](https://img.shields.io/github/v/release/parthalon025/WTFSONOS?color=E8721A)](https://github.com/parthalon025/WTFSONOS/releases/latest)
+[![Checks](https://github.com/parthalon025/WTFSONOS/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/parthalon025/WTFSONOS/actions/workflows/checks.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0A0A0A)](LICENSE)
+![Windows 11](https://img.shields.io/badge/Windows-11-0A0A0A)
+[![MCP server](https://img.shields.io/badge/MCP-server-0A0A0A)](#ai-assistants-mcp)
 
 **Windows Theatrical For Windows**: a Sonos controller that lives next to the Windows clock.
 
@@ -6,7 +16,27 @@ It finds your speakers on your own network and controls rooms, groups, playback,
 
 > **Unofficial.** WTFSONOS is not affiliated with, endorsed by or supported by Sonos, Inc. "Sonos" is a trademark of Sonos, Inc.
 
-In development: no version is released yet. The specification is [issue 1](https://github.com/parthalon025/WTFSONOS/issues/1).
+[**Download**](https://github.com/parthalon025/WTFSONOS/releases/latest) · [Install](#install) · [Use](#use) · [AI assistants](#ai-assistants-mcp) · [Privacy](#privacy) · [Contribute](CONTRIBUTING.md)
+
+![The full window with rooms, a group and volume sliders, in the dark theme](assets/screenshots/rooms-dark.webp)
+
+| The flyout beside the clock | Sound settings, light theme |
+|---|---|
+| <img src="assets/screenshots/flyout-dark.webp" height="380" alt="The flyout with rooms and volume"> | <img src="assets/screenshots/sound-light.webp" height="380" alt="Bass, treble, loudness, Night Sound and Speech Enhancement"> |
+
+The rooms and tracks in these pictures are made up.
+
+## Features
+
+- **Rooms:** group, ungroup, move the music, save groups and presets.
+- **Music:** queue, Sonos playlists, favorites, radio, your own library, and pasted Spotify, Apple Music, TIDAL or Deezer links.
+- **Sound:** volume for a room or a group, limits, EQ, Night Sound, Speech Enhancement, surrounds and sub.
+- **PC sound:** choose a Sonos room as a Windows output.
+- **Windows:** tray flyout, full window, mini player, hotkeys and media keys, light and dark, keyboard and screen reader.
+- **AI assistants:** a local MCP server with a volume cap that assistants cannot change.
+- **Clean:** no account, no tracking, one-button install, and an uninstall that leaves nothing behind.
+
+What comes next is in the [issues](https://github.com/parthalon025/WTFSONOS/issues).
 
 ## Install
 
@@ -122,7 +152,7 @@ netsh advfirewall firewall delete rule name=all program="$env:LOCALAPPDATA\WTFSO
 
 ## Development
 
-You need Rust, Node.js and the Visual Studio C++ build tools. `node scripts/check.mjs` runs every check. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organized.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to set up and send a change. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organized.
 
 | To | Run |
 |---|---|
@@ -139,18 +169,8 @@ The acceptance tests record files, registry, startup entries, sound outputs, fir
 
 The version stands in two files, `ui/package.json` and `Cargo.toml` under `[workspace.package]`. Change both: the checks and the release fail while they differ, because every installed copy would take such an update back.
 
-A tag `vX.Y.Z` that matches the version makes a draft release with the installer, its signature for the updater, `latest.json` and the SHA-256 sum. Test the installer, then publish the draft: from then on, installed copies update themselves to it. A tag with a hyphen, such as `v1.0.0-beta.1`, makes a pre-release, which they never take.
-
-The workflow stops at once while one of these is missing:
-
-| What | Where |
-|---|---|
-| Private key for updates | Repository secret `TAURI_SIGNING_PRIVATE_KEY` |
-| Its password | Repository secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
-| Public key | `plugins.updater.pubkey` in `src-tauri/tauri.conf.json` |
-
-The owner of the repository makes the key once, with `ui\node_modules\.bin\tauri.cmd signer generate -w <a file outside the repository>`. The content of that file is the first secret, and the content of the `.pub` file beside it is the public key. Keep a copy of the private key in a safe place: without it, installed copies can never be updated again.
+A tag `vX.Y.Z` that matches the version makes a draft release with the installer, `latest.json` and the SHA-256 sum. No key or secret is needed: installed copies take an installer only from this repository, over HTTPS, and only with the checksum in `latest.json`. Test the installer, then publish the draft: from then on, installed copies update themselves to it. A tag with a hyphen, such as `v1.0.0-beta.1`, makes a pre-release, which they never take.
 
 ## License
 
-[MIT](LICENSE). The software WTFSONOS includes is listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+[MIT](LICENSE). The logo and banner were made with Higgsfield, an AI image service. They are not marks of Sonos. The software WTFSONOS includes is listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

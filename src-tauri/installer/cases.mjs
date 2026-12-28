@@ -227,7 +227,8 @@ export async function runCases(setup, pc, { oldSetup, only } = {}) {
       const there = path.join(folder, 'WTFSONOS');
       expect((await start(setup, ['/S'], there).ended) === 0, 'The install failed.');
       expect(existsSync(path.join(there, 'wtfsonos.exe')), 'The program is not in that folder.');
-      expect((await start(setup, ['/S']).ended) === 0, 'The repair failed.');
+      const repair = await start(setup, ['/S']).ended;
+      expect(repair === 0, `The repair failed with code ${repair}.`);
       expect(!existsSync(pc.programFolder), 'The repair went to another folder.');
       spawn(path.join(there, 'uninstall.exe'), ['/S', '/DELETEAPPDATA'], { detached: true });
       await until(() => !installed() && !existsSync(there), 'the uninstall did not end', 180);
@@ -273,7 +274,13 @@ export async function runCases(setup, pc, { oldSetup, only } = {}) {
 
   /** Whatever a case left, so that the next one starts clean. */
   async function tidy() {
-    if (installed()) await uninstall();
+    // A case may have installed it into another folder.
+    const folder = readValue(pc.uninstallKey, 'InstallLocation')?.replaceAll('"', '');
+    if (folder && existsSync(path.join(folder, 'uninstall.exe'))) {
+      spawn(path.join(folder, 'uninstall.exe'), ['/S', '/DELETEAPPDATA'], { detached: true });
+      await until(() => !installed() && !existsSync(folder), 'the uninstall did not end', 180);
+      await until(() => processes('_?=').length === 0, 'the uninstaller is still open');
+    }
     for (const pid of running()) process.kill(pid);
     rmSync(pc.programFolder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     rmSync(pc.dataFolder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });

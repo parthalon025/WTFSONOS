@@ -34,6 +34,9 @@ const RETRY: Duration = Duration::from_secs(15);
 /// How long to wait for a room that has left the household, or an output that was unplugged. It may
 /// come back, or never.
 const GONE: Duration = Duration::from_secs(300);
+/// How often to look whether the output still has its room's name. Some sound drivers put their own
+/// back whenever the default output changes.
+const KEEP_NAME: Duration = Duration::from_secs(5);
 /// An announcement is over about then.
 const CLIP: Duration = Duration::from_secs(3);
 /// A room that stops again this soon after a restart was stopped by a person.
@@ -76,8 +79,8 @@ pub(crate) struct Engine {
     /// It is too late to start music again in the room of the last session. Only the source is put
     /// back.
     quietly: bool,
-    /// When to give the route's output its room's name again. An uninstall that keeps the settings
-    /// takes the name away and leaves the route.
+    /// When to look whether the route's output has its room's name, and give it again. A driver may
+    /// take it away, and so does an uninstall that keeps the settings.
     rename_at: Option<Instant>,
 }
 
@@ -137,8 +140,7 @@ impl Engine {
         let route = store.read::<Settings>()?.pc_audio_route;
         // From a crash, or from closing the app while a room played. Hours may have passed.
         let saved = store.read::<PcAudioRestore>()?;
-        let nameless =
-            route.as_ref().is_some_and(|r| r.rename_output) && saved.renamed_output.is_none();
+        let named = route.as_ref().is_some_and(|r| r.rename_output);
         let left_over = !saved.rooms.is_empty();
         if left_over {
             restore::forget(&store, |saved| saved.rooms.iter_mut().for_each(|r| r.quietly = true))?;
@@ -161,7 +163,7 @@ impl Engine {
             resuming: false,
             give_back_at: left_over.then_some(now),
             quietly: false,
-            rename_at: nameless.then_some(now),
+            rename_at: named.then_some(now),
         };
         engine.publish(now);
         Ok(engine)
@@ -242,8 +244,9 @@ impl Engine {
             }
             _ => false,
         };
+        let named = route.as_ref().is_some_and(|r| r.rename_output);
         self.route = route;
-        self.rename_at = None;
+        self.rename_at = named.then(|| Instant::now() + KEEP_NAME);
         self.hold = Hold::No;
         if !same_target {
             (self.selected, self.in_use, self.last_used) = (false, false, None);
@@ -330,17 +333,34 @@ impl Engine {
     /// which may be unplugged.
     async fn rename_again(&mut self) {
         self.rename_at = None;
-        let Some(route) = &self.route else { return };
-        let renamed = match self.speaker.0.name(&route.room).await {
-            Ok(name) => {
-                restore::rename_output(self.devices.as_ref(), &self.store, &route.output, &name)
-            }
-            Err(error) => Err(error),
+        let Some(route) = self.route.as_ref().filter(|route| route.rename_output) else { return };
+        // Any other name than the old one is the room's, or one that a person chose since.
+        let named = self.store.read::<PcAudioRestore>().is_ok_and(|saved| {
+            saved.renamed_output.is_some_and(|renamed| {
+                renamed.output == route.output
+                    && self
+                        .devices
+                        .name(&route.output)
+                        .is_ok_and(|now| now != renamed.original_name)
+            })
+        });
+        let renamed = match named {
+            true => Ok(()),
+            false => match self.speaker.0.name(&route.room).await {
+                Ok(name) => {
+                    restore::rename_output(self.devices.as_ref(), &self.store, &route.output, &name)
+                }
+                Err(error) => Err(error),
+            },
         };
-        if let Err(error) = renamed {
-            tracing::warn!("the output did not get the name of its room again: {error}");
-            self.rename_at = Some(Instant::now() + GONE);
-        }
+        let next = match renamed {
+            Ok(()) => KEEP_NAME,
+            Err(error) => {
+                tracing::warn!("the output did not get the name of its room again: {error}");
+                GONE
+            }
+        };
+        self.rename_at = Some(Instant::now() + next);
     }
 
     fn notice_sleep(&mut self) {
