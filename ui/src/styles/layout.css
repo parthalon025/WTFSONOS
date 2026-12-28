@@ -1,0 +1,284 @@
+/* The frame of each window: top bar, navigation, content, player and mini player. */
+
+.app {
+  position: relative;
+  display: grid;
+  height: 100%;
+  overflow: hidden;
+}
+
+.app.main {
+  grid-template:
+    'bar bar' auto
+    'nav content' minmax(0, 1fr)
+    'nav player' auto
+    / var(--rail) minmax(0, 1fr);
+}
+
+.app.flyout {
+  grid-template:
+    'bar' auto
+    'content' minmax(0, 1fr)
+    'player' auto
+    'nav' auto
+    / minmax(0, 1fr);
+}
+
+/* The black bar. It redefines the names, so what stands on it is written like everything else. */
+.bar {
+  --color-ink: var(--color-bar-ink);
+  --color-ink-muted: var(--color-bar-muted);
+  --color-surface: var(--color-bar);
+  --color-well: var(--color-bar);
+  --color-line-strong: var(--color-bar-line);
+  --color-focus: var(--color-bar-ink);
+  --color-on-ink: var(--color-bar);
+
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bar);
+  color: var(--color-bar-ink);
+}
+
+.brand {
+  margin-right: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-label);
+}
+
+.bar .room-picker {
+  flex: 0 1 var(--field);
+  min-width: 0;
+}
+
+.nav {
+  grid-area: nav;
+}
+
+.nav button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control);
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+}
+
+/* Inside the button: at the edge of the window the ring around it would be cut off. */
+.nav button:focus-visible {
+  outline-offset: calc(-1 * var(--stroke-focus));
+}
+
+.nav button:hover {
+  color: var(--color-ink);
+}
+
+.nav button[aria-current] {
+  color: var(--color-ink);
+  font-weight: var(--weight-strong);
+}
+
+.main .nav {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-2);
+  overflow-y: auto;
+  border-right: var(--stroke-hair) solid var(--color-line);
+}
+
+.main .nav button {
+  padding-inline: var(--space-3);
+  border-left: var(--stroke-mark) solid transparent;
+  text-align: left;
+}
+
+.main .nav button[aria-current] {
+  border-left-color: var(--color-accent);
+  background: var(--color-well);
+}
+
+.flyout .nav {
+  display: flex;
+  border-top: var(--stroke-hair) solid var(--color-line);
+  background: var(--color-surface);
+}
+
+.flyout .nav button {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-2) 0 var(--space-1);
+  border-top: var(--stroke-mark) solid transparent;
+  font-size: var(--text-label);
+}
+
+.flyout .nav button[aria-current] {
+  border-top-color: var(--color-accent);
+}
+
+/* Positioned, so that hidden labels scroll with their row instead of stretching the document. */
+.content {
+  position: relative;
+  grid-area: content;
+  overflow-y: auto;
+  padding: var(--space-6);
+}
+
+.flyout .content {
+  padding: var(--space-3);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: var(--content);
+  margin-inline: auto;
+}
+
+.player {
+  grid-area: player;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--stroke-hair) solid var(--color-line);
+  background: var(--color-surface);
+}
+
+.flyout .player {
+  padding-inline: var(--space-3);
+}
+
+.player .titles {
+  flex: 1;
+}
+
+.player .open {
+  align-items: flex-start;
+  min-height: var(--control);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.player .open > * {
+  max-width: 100%;
+}
+
+.player .slider {
+  flex: 0 1 var(--art-large);
+}
+
+/* The mini player is the whole window. */
+.mini {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.mini .bar {
+  padding-block: var(--space-1);
+}
+
+.mini .body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.mini .now {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mini .now .titles {
+  flex: 1;
+}
+
+.toasts {
+  position: fixed;
+  z-index: var(--layer-toast);
+  right: var(--space-3);
+  top: calc(var(--control) + var(--space-6));
+  left: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.toasts .notice {
+  width: 100%;
+  max-width: var(--dialog);
+  pointer-events: auto;
+}
+
+/* High contrast draws transparent borders, which would mark every button as the current one. */
+@media (forced-colors: active) {
+  .main .nav button,
+  .flyout .nav button {
+    border-color: Canvas;
+  }
+
+  .main .nav button[aria-current],
+  .flyout .nav button[aria-current] {
+    border-color: Highlight;
+  }
+
+  .player .open {
+    border: 0;
+  }
+}
+
+/* A narrow full window moves its navigation to the top. */
+@media (max-width: 40rem) {
+  .app.main {
+    grid-template:
+      'bar' auto
+      'nav' auto
+      'content' minmax(0, 1fr)
+      'player' auto
+      / minmax(0, 1fr);
+  }
+
+  .main .nav {
+    flex-direction: row;
+    padding-block: 0;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: var(--stroke-hair) solid var(--color-line);
+  }
+
+  .main .nav button {
+    flex: none;
+  }
+
+  .main .content {
+    padding: var(--space-3);
+  }
+
+  .player .slider {
+    display: none;
+  }
+}

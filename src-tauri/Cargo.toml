@@ -1,0 +1,60 @@
+[package]
+name = "wtfsonos"
+description = "An unofficial Sonos controller for the Windows 11 tray"
+default-run = "wtfsonos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wtfsonos_app"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+percent-encoding = "2.3.2"
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+auto-launch.workspace = true
+tauri-plugin-global-shortcut.workspace = true
+tauri-plugin-single-instance.workspace = true
+tauri-plugin-updater.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows-registry.workspace = true
+wtfsonos-core.workspace = true
+wtfsonos-mcp.workspace = true
+wtfsonos-pc-audio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Foundation",
+  "Media",
+  "Storage_Streams",
+  "UI_ViewManagement",
+  "Win32_Foundation",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Threading",
+  "Win32_System_WinRT",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tauri = { workspace = true, features = ["test"] }
+tempfile.workspace = true
+wtfsonos-fake.workspace = true
+wtfsonos-pc-audio = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

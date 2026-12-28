@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "interface",
+  "description": "The flyout and the full window show the same views. They get the app's own commands and events, and no file, shell or network access. build.rs writes the command lists.",
+  "windows": ["flyout", "main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "every-command"]
+}

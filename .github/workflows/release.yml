@@ -1,0 +1,136 @@
+name: Release
+
+# A tag vX.Y.Z builds the installer, signs it for the updater, and drafts a release with its SHA-256
+# sum. A person runs the acceptance test on the installer and then publishes the draft. From then on
+# installed copies update themselves to it. A tag with a hyphen, such as v1.0.0-beta.1, makes a
+# pre-release, which they never take.
+#
+# It needs two repository secrets, TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+# and the public key in src-tauri/tauri.conf.json. README.md, "Release", says how to make them. The
+# installer has no Windows certificate: that is another signature.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # First, because everything else takes long.
+  ready:
+    runs-on: ubuntu-latest
+    steps:
+      - name: The secrets are there
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The repository secret $name is missing. README.md, \"Release\", says how to make it."
+              missing=1
+            fi
+          done
+          exit $missing
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The public key is there
+        run: node scripts/release-manifest.mjs --check-key
+      - name: The tag matches the version of the interface and of the program
+        run: node scripts/release-manifest.mjs --check-tag "$GITHUB_REF_NAME"
+
+  checks:
+    needs: ready
+    uses: ./.github/workflows/checks.yml
+    with:
+      complete: true
+
+  build:
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 4
+      RUSTUP_TOOLCHAIN: '1.92'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: a release is built from the sources in the lock files only.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: rustup toolchain install 1.92 --profile minimal
+      - run: npm ci
+        working-directory: ui
+      # Fails when the program names a folder of the PC that built it.
+      - run: node src-tauri/installer/build.mjs --ci -- --locked
+      - name: SHA-256 sums
+        shell: pwsh
+        working-directory: target/release/bundle/nsis
+        run: |
+          Get-ChildItem -Filter *-setup.exe |
+            ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          if-no-files-found: error
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/SHA256SUMS.txt
+
+  # Only this job uses the key, and it runs no build script and none of the code that was built.
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: installer
+      - name: Sign for the updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ui/node_modules/.bin/tauri signer sign --app-version "${GITHUB_REF_NAME#v}" installer/*-setup.exe
+      - name: Check the signature and write latest.json
+        run: node scripts/release-manifest.mjs installer/*-setup.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update
+          if-no-files-found: error
+          path: |
+            installer/*-setup.exe.sig
+            installer/latest.json
+
+  # Only this job may write, and it runs none of the code that was built.
+  draft:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: >
+          gh release create "$GITHUB_REF_NAME" *-setup.exe *-setup.exe.sig latest.json SHA256SUMS.txt
+          --repo "$GITHUB_REPOSITORY" --draft --verify-tag
+          ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
+          --title "WTFSONOS $GITHUB_REF_NAME"
+          --notes "The installer has no Windows certificate. Check the download against SHA256SUMS.txt. Changes are in CHANGELOG.md."
+        env:
+          GH_TOKEN: ${{ github.token }}
