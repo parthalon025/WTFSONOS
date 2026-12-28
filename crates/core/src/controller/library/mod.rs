@@ -15,35 +15,64 @@ pub mod radio;
 pub mod share_links;
 pub mod snapshot;
 
-use std::{fs::File, time::Duration};
+use std::{fs::File, sync::PoisonError, time::Duration};
 
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::OwnedMutexGuard,
+    time::{sleep, timeout},
+};
 
 use crate::{
     controller::SonosController,
     error::{Error, Result},
 };
 
-/// Longer than an edit of a big queue takes.
-const LONGEST_TURN: Duration = Duration::from_secs(60);
+/// How long somebody waits for an edit that was asked for earlier. A big one can take longer.
+const LONGEST_TURN: u64 = 12;
 
-/// Waits for a turn to edit one list of the speakers. The window and each assistant are processes of
-/// their own, so the turn is a lock on a file, and it ends when the file is dropped.
-async fn turn(c: &SonosController, list: &str) -> Result<File> {
-    let started = Instant::now();
-    loop {
-        if let Some(turn) = c.store.try_lock(list)? {
-            return Ok(turn);
+/// The right to edit one list of the speakers, until it is dropped or the process ends.
+struct Turn {
+    _here: OwnedMutexGuard<()>,
+    _everywhere: Option<File>,
+}
+
+/// Waits for a turn, up to `longest`. Within this process turns go in the order they were asked for,
+/// so the last press wins. The window and each assistant are processes of their own: between them a
+/// lock on a file decides, which knows no order.
+async fn turn(c: &SonosController, list: &str, longest: Duration) -> Result<Turn> {
+    let here = {
+        let mut turns = c.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.entry(list.to_owned()).or_default().clone()
+    };
+    let take = async {
+        let here = here.lock_owned().await;
+        loop {
+            match c.store.try_lock(list) {
+                Ok(Some(file)) => return Turn { _here: here, _everywhere: Some(file) },
+                Ok(None) => sleep(Duration::from_millis(20)).await,
+                // Music must play on a PC with a full or protected disk too.
+                failed => {
+                    or_warn("other processes may edit the same list", failed);
+                    return Turn { _here: here, _everywhere: None };
+                }
+            }
         }
-        if started.elapsed() > LONGEST_TURN {
-            return Err(Error::Busy);
-        }
-        sleep(Duration::from_millis(20)).await;
-    }
+    };
+    timeout(longest, take).await.map_err(|_| Error::Busy)
+}
+
+/// For what is only kept on this PC, and must not stop the speakers.
+fn or_warn<T>(consequence: &str, result: Result<T>) -> Option<T> {
+    result.map_err(|error| tracing::warn!("{consequence}: {error}")).ok()
 }
 
 /// How long to wait before looking again whether a speaker shows a change.
 fn pause() -> Duration {
     // Development builds only reach the pretend household, which counts readings, not seconds.
     Duration::from_millis(if crate::loopback_only() { 10 } else { 500 })
+}
+
+/// A limit in seconds, which is a quarter of that in development builds.
+fn limit(seconds: u64) -> Duration {
+    Duration::from_millis(seconds * if crate::loopback_only() { 250 } else { 1000 })
 }

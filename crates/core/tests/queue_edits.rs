@@ -680,6 +680,24 @@ async fn a_preset_whose_music_is_refused_changes_neither_the_radio_nor_shuffle()
     }
 }
 
+/// Real speakers refused every song that came from a queue, because it was described by its place.
+#[tokio::test]
+async fn a_song_from_a_queue_is_described_as_the_speaker_wants_it() {
+    let s = setup(&upto(3), 1, &[101]).await;
+    s.fake.state().primary_mut(WORKSHOP).queue[2].uri =
+        Some("x-sonos-spotify:spotify%3atrack%3a7?sid=9&flags=8224&sn=1".to_owned());
+    let queue = s.c.get_queue(s.room(), 0, 3).await.unwrap().items;
+    for row in &queue[..] {
+        s.c.add_to_playlist(PLAYLIST.into(), row.id.clone()).await.unwrap();
+    }
+    assert_eq!(s.c.get_playlist(PLAYLIST.into(), 0, 9).await.unwrap().total, 4);
+    s.c.play_item(s.room(), queue[0].id.clone(), PlayMode::Add).await.unwrap();
+    let sent = s.fake.commands();
+    let last = sent.last().unwrap().arg("EnqueuedURIMetaData").unwrap();
+    assert!(last.contains("id=\"10032020song%3a1\" parentID=\"-1\""), "{last}");
+    assert!(last.contains("SA_RINCON52231_X_#Svc52231-0-Token"), "{last}");
+}
+
 #[tokio::test]
 async fn a_favorite_whose_answer_is_lost_is_added_once() {
     let s = setup(&upto(5), 3, &[]).await;
@@ -736,4 +754,343 @@ async fn nothing_is_asked_of_a_queue_that_nobody_named() {
     let s = setup(&upto(5), 3, &[101]).await;
     s.play(PlayMode::Add).await.unwrap();
     assert_eq!((s.count(MOVE), s.count(REMOVE)), (0, 0));
+}
+
+impl Setup {
+    /// The lock file of the queue, held as a process does that edits it.
+    async fn held(&self) -> std::fs::File {
+        self.c.clear_queue(self.room(), Some(0)).await.unwrap_err();
+        let files = std::fs::read_dir(self.folder.path()).unwrap().map(|file| file.unwrap());
+        let mut locks = files.filter(|f| f.file_name().to_string_lossy().starts_with("queue-"));
+        let file = std::fs::File::options().write(true).open(locks.next().unwrap().path()).unwrap();
+        file.try_lock().unwrap();
+        file
+    }
+
+    fn source(&self) -> String {
+        self.fake.state().primary(WORKSHOP).transport.uri.clone()
+    }
+}
+
+#[tokio::test]
+async fn the_last_press_wins() {
+    for round in 0..20 {
+        let s = setup(&upto(8), 1, &[101, 102]).await;
+        let after = |wait: u64| tokio::time::sleep(Duration::from_millis(wait));
+        let jump = async |index: u32, wait: u64| {
+            after(wait).await;
+            s.c.play_queue_position(s.room(), index, None).await.unwrap();
+        };
+        tokio::join!(jump(2, 0), jump(4, 3 + round % 7), jump(6, 12 + round % 11));
+        assert_eq!(s.at(), 6, "round {round}");
+
+        // Kinds of music that take a different time to look up and to start.
+        let play = async |item: &str, wait: u64| {
+            after(wait).await;
+            s.c.play_item(s.room(), item.into(), PlayMode::Replace).await.unwrap();
+        };
+        tokio::join!(play(PLAYLIST, 0), play("FV:2/1", 2 + round % 5), jump(1, 9 + round % 9));
+        assert!(s.source().starts_with("x-rincon-queue:"), "round {round}: {}", s.source());
+        tokio::join!(play("FV:2/1", 0), jump(0, 1), play("FV:2/1", 9 + round % 9));
+        assert!(s.source().starts_with("x-rincon-mp3radio:"), "round {round}: {}", s.source());
+    }
+}
+
+#[tokio::test]
+async fn a_removal_whose_answer_is_lost_is_followed_up() {
+    let late = || Event::ActsLater(Duration::from_millis(60));
+    // One of two copies.
+    let s = setup(&[1, 2, 2, 3], 1, &[]).await;
+    s.fake.at(REMOVE, 0, late());
+    let id = s.update_id().await;
+    s.c.remove_from_queue(s.room(), vec![1], id).await.unwrap();
+    assert_eq!(s.songs(), [1, 2, 3]);
+    s.fake.at("RemoveAllTracksFromQueue", 0, late());
+    s.c.clear_queue(s.room(), None).await.unwrap();
+    assert!(s.songs().is_empty());
+
+    for mode in ["NORMAL", "SHUFFLE_NOREPEAT"] {
+        let s = setup(&upto(10), 3, &[101, 102, 103]).await;
+        s.set_mode(mode);
+        s.fake.at(REMOVE, 0, late());
+        s.play(PlayMode::Replace).await.unwrap();
+        assert_eq!(sorted(&s.songs()), [101, 102, 103], "{mode}");
+        assert_eq!((s.at(), s.state()), (0, "PLAYING"), "{mode}");
+    }
+    let s = setup(&upto(10), 3, &[101, 102, 103]).await;
+    s.fake.at(REMOVE, 0, Event::Refuses(402));
+    s.fake.at("RemoveAllTracksFromQueue", 0, Event::LosesAnswer);
+    s.play(PlayMode::Replace).await.unwrap();
+    assert_eq!(sorted(&s.songs()), [101, 102, 103]);
+}
+
+/// Nothing says whether the speaker will still act, so nobody is told to try again.
+#[tokio::test]
+async fn an_edit_without_any_answer_is_said_to_be_unknown() {
+    let unknown = |result| {
+        let told = told(result);
+        assert!(told.contains("did not say whether"), "{told}");
+        assert!(!told.to_lowercase().contains("try again"), "{told}");
+        assert!(!told.contains("still in it"), "{told}");
+        told
+    };
+    let s = setup(&upto(5), 3, &[101, 102]).await;
+    s.fake.at(REMOVE, 0, Event::NeverArrives);
+    let id = s.update_id().await;
+    unknown(s.c.remove_from_queue(s.room(), vec![1], id).await);
+    s.fake.at(ADD, 0, Event::NeverArrives);
+    unknown(s.play(PlayMode::Add).await);
+    s.fake.at(REMOVE, 0, Event::NeverArrives);
+    unknown(s.play(PlayMode::Replace).await);
+
+    let s = setup(&upto(5), 3, &[101, 102]).await;
+    s.fake.at(ADD, 1, Event::NeverArrives);
+    let told = unknown(s.play(PlayMode::Replace).await);
+    assert!(told.contains("The old queue was cleared"), "{told}");
+}
+
+/// Another app's edit can leave the length that ours would have. Only the songs tell them apart.
+#[tokio::test]
+async fn somebody_elses_edit_is_not_taken_for_ours() {
+    let s = setup(&upto(5), 3, &[]).await;
+    s.fake.at(REMOVE, 0, Event::NeverArrives);
+    s.fake.meanwhile("Browse", 2, |h| {
+        let player = h.primary_mut(WORKSHOP);
+        player.queue.pop();
+        player.queue_update_id += 1;
+    });
+    let id = s.update_id().await;
+    let told = told(s.c.remove_from_queue(s.room(), vec![1], id).await);
+    assert!(told.contains("did not say whether"), "{told}");
+    assert_eq!(s.songs(), upto(4));
+}
+
+#[tokio::test]
+async fn a_move_whose_answer_is_lost_is_followed_up() {
+    for (event, done) in [(Event::LosesAnswer, true), (Event::NeverArrives, false)] {
+        let s = setup(&upto(5), 3, &[]).await;
+        s.fake.at(MOVE, 0, event);
+        let id = s.update_id().await;
+        let result = s.c.move_in_queue(s.room(), 0, 2, 4, id).await;
+        if done {
+            result.unwrap();
+            assert_eq!(s.songs(), [3, 4, 1, 2, 5]);
+        } else {
+            assert!(told(result).contains("did not say whether"));
+            assert_eq!(s.songs(), upto(5));
+        }
+    }
+}
+
+/// Without the answer to one removal, nothing names the queue for the next.
+#[tokio::test]
+async fn a_removal_in_parts_ends_with_a_lost_answer() {
+    let s = setup(&upto(6), 3, &[]).await;
+    s.fake.at(REMOVE, 0, Event::LosesAnswer);
+    let id = s.update_id().await;
+    let told = told(s.c.remove_from_queue(s.room(), vec![0, 5], id).await);
+    assert!(told.contains("Only some of the songs were removed"), "{told}");
+    assert_eq!(s.songs(), upto(5));
+}
+
+#[tokio::test]
+async fn play_next_stops_when_something_else_becomes_the_source() {
+    for skip in 0..3 {
+        let s = setup(&upto(10), 6, &[101, 102, 103]).await;
+        s.fake.meanwhile(MOVE, skip, |h| {
+            h.primary_mut(WORKSHOP).transport.uri = "x-sonosapi-stream:s1?sid=254".to_owned();
+        });
+        let result = s.play(PlayMode::Next).await;
+        let queue = s.songs();
+        let old: Vec<_> = queue.iter().copied().filter(|n| *n < 100).collect();
+        assert_eq!(old, upto(10), "{skip}");
+        if s.source().starts_with("x-sonosapi-stream:") {
+            let told = told(result);
+            assert!(told.contains("may not all play next"), "{skip}: {told}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_addition_is_complete_when_two_looks_agree() {
+    let s = setup(&upto(5), 3, &[101, 102]).await;
+    s.set_mode("NORMAL");
+    s.fake.at(ADD, 0, Event::NeverArrives);
+    // The speaker is slow, and the songs arrive one after the other. Two readings come before.
+    for (skip, number) in [(2, 101), (3, 102)] {
+        s.fake.meanwhile("Browse", skip, move |h| {
+            let player = h.primary_mut(WORKSHOP);
+            player.queue.push(song(number, " late"));
+            player.queue_update_id += 1;
+        });
+    }
+    s.play(PlayMode::Replace).await.unwrap();
+    assert_eq!(s.songs(), [101, 102]);
+}
+
+#[tokio::test]
+async fn a_queue_is_looked_at_again_before_it_is_cleared_another_way() {
+    let s = setup(&upto(5), 3, &[101, 102]).await;
+    s.fake.at(REMOVE, 0, Event::Refuses(402));
+    s.fake.meanwhile(REMOVE, 0, another_added);
+    let told = told(s.play(PlayMode::Replace).await);
+    assert!(told.contains("the old songs are still in it"), "{told}");
+    assert!(s.songs().contains(&77));
+}
+
+#[tokio::test]
+async fn a_replaced_queue_is_not_returned_to_at_the_old_place() {
+    let s = setup(&upto(5), 3, &(101..=105).collect::<Vec<_>>()).await;
+    s.radio().await;
+    s.play(PlayMode::Replace).await.unwrap();
+    // Another app starts a station, before the poller saw the new queue.
+    s.fake.state().primary_mut(WORKSHOP).transport.uri = "x-rincon-mp3radio://a".to_owned();
+    s.back().await;
+    assert_eq!(s.at(), 0);
+}
+
+/// Another app gives the lead of the group to another room, at every request of an edit.
+#[tokio::test]
+async fn an_edit_of_a_room_that_loses_the_lead_touches_no_other_queue() {
+    for mode in [PlayMode::Next, PlayMode::Add, PlayMode::Replace] {
+        for at in 0..30 {
+            let fake = FakeHousehold::start().await;
+            {
+                let mut state = fake.state();
+                let named = [WORKSHOP, BOATHOUSE];
+                state.players.retain(|p| named.contains(&p.name.as_str()));
+                let ids: Vec<_> = state.players.iter().map(|p| p.id.clone()).collect();
+                state.groups.retain(|g| ids.contains(&g.coordinator));
+                state.group(&named);
+                let player = state.primary_mut(WORKSHOP);
+                player.queue = (1..=6).map(|n| song(n, " old")).collect();
+                player.transport.play_mode = "SHUFFLE_NOREPEAT".to_owned();
+                state.entries.retain(|e| e.parent != PLAYLIST);
+                state.entries.extend((101..=103).map(|n| Entry {
+                    id: format!("{PLAYLIST}/{n}"),
+                    parent: PLAYLIST.to_owned(),
+                    ..song(n, " new")
+                }));
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let c = controller(&fake, folder.path());
+            let (from, to) = (fake.room(WORKSHOP), fake.room(BOATHOUSE));
+            let room = RoomId(from.clone());
+            c.get_queue(room.clone(), 0, 1).await.unwrap();
+            fake.forget_requests();
+            // The other room had a queue of its own before, which is not ours to touch.
+            fake.meanwhile("*", at, move |h| {
+                let led = h.player(&from).queue.clone();
+                h.hand_over(&from, &to);
+                h.player_mut(&to).queue = (1..=9).map(|n| song(n, " other")).collect();
+                h.player_mut(&from).queue = led;
+            });
+            let result = c.play_item(room, PLAYLIST.into(), mode).await;
+            if fake.requests().len() <= at {
+                break;
+            }
+            let state = fake.state();
+            let queue = &state.primary(BOATHOUSE).queue;
+            let other: Vec<_> = queue.iter().map(|e| number(&e.title)).collect();
+            assert_eq!(other, upto(9), "{mode:?} {at}: {result:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_edit_that_waited_goes_to_whoever_leads_then() {
+    let fake = FakeHousehold::start().await;
+    fake.state().group(&[WORKSHOP, BOATHOUSE]);
+    let folder = tempfile::tempdir().unwrap();
+    let s = Setup { c: controller(&fake, folder.path()), fake, folder };
+    let held = s.held().await;
+    let (from, to) = (s.fake.room(WORKSHOP), s.fake.room(BOATHOUSE));
+    let (played, ()) = tokio::join!(s.play(PlayMode::Add), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        s.fake.state().hand_over(&from, &to);
+        drop(held);
+    });
+    played.unwrap();
+    assert_eq!(s.fake.state().primary(BOATHOUSE).queue.len(), 6);
+}
+
+/// Another process does not finish its edit.
+#[tokio::test]
+async fn nobody_waits_for_ever() {
+    let s = setup(&upto(5), 3, &[101]).await;
+    let before = s.c.capture_playback(s.room()).await.unwrap();
+    let _held = s.held().await;
+    let started = std::time::Instant::now();
+    assert_eq!(s.play(PlayMode::Add).await, Err(Error::Busy));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(s.songs(), upto(5));
+    // A room is put back all the same.
+    s.fake.state().primary_mut(WORKSHOP).transport.track = 1;
+    s.c.restore_playback(before).await.unwrap();
+    assert_eq!(s.current(), "3 old 3");
+}
+
+#[tokio::test]
+async fn a_room_is_put_back_on_its_song_during_an_edit() {
+    for round in 0..20 {
+        let s = setup(&upto(30), 15, &(101..=108).collect::<Vec<_>>()).await;
+        s.fake.state().scatter = round + 1;
+        let before = s.c.capture_playback(s.room()).await.unwrap();
+        {
+            let mut state = s.fake.state();
+            let transport = &mut state.primary_mut(WORKSHOP).transport;
+            (transport.uri, transport.track) = ("http://127.0.0.1:9/pc".to_owned(), 1);
+        }
+        let (_, back) = tokio::join!(s.play(PlayMode::Next), async {
+            tokio::time::sleep(Duration::from_millis(5 + round)).await;
+            s.c.restore_playback(before).await
+        });
+        back.unwrap();
+        assert_eq!(s.current(), "15 old 15", "round {round}");
+    }
+}
+
+/// The person pressed first, and the music was still on its way.
+#[tokio::test]
+async fn a_room_is_not_put_back_over_what_was_just_chosen() {
+    let s = setup(&upto(12), 8, &(101..=112).collect::<Vec<_>>()).await;
+    let before = s.c.capture_playback(s.room()).await.unwrap();
+    s.fake.state().primary_mut(WORKSHOP).transport.uri = "http://127.0.0.1:9/pc".to_owned();
+    let (played, back) = tokio::join!(s.play(PlayMode::Replace), async {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        s.c.restore_playback(before).await
+    });
+    played.unwrap();
+    back.unwrap();
+    assert_eq!((s.at(), s.state()), (0, "PLAYING"));
+}
+
+/// As on a full or protected disk: nothing can be written.
+#[tokio::test]
+async fn music_plays_without_a_data_folder() {
+    let s = setup(&upto(5), 3, &[101, 102]).await;
+    let file = s.folder.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let c = controller(&s.fake, &file.join("data"));
+    let play = |item: &str| c.play_item(s.room(), item.into(), PlayMode::Replace);
+    play("FV:2/1").await.unwrap();
+    c.switch_source(s.room(), SourceChoice::Queue).await.unwrap();
+    play(PLAYLIST).await.unwrap();
+    assert_eq!(sorted(&s.songs()), [101, 102]);
+    c.add_favorite(PLAYLIST.into()).await.unwrap();
+    assert_eq!(s.favorites_named("Morning"), 1);
+}
+
+#[tokio::test]
+async fn a_damaged_history_stops_neither_music_nor_favorites() {
+    let s = setup(&upto(5), 3, &[101, 102]).await;
+    std::fs::write(s.folder.path().join("history.json"), "{\"version\":1,\"pl").unwrap();
+    s.radio().await;
+    s.play(PlayMode::Next).await.unwrap();
+    s.back().await;
+    s.c.play_url(s.room(), "http://127.0.0.1:9/pc".into(), None).await.unwrap();
+    s.play(PlayMode::Add).await.unwrap();
+    assert_eq!(s.c.list_favorites().await.unwrap().len(), 1);
+    s.c.add_favorite(PLAYLIST.into()).await.unwrap();
+    assert_eq!(s.c.list_favorites().await.unwrap().len(), 2);
 }

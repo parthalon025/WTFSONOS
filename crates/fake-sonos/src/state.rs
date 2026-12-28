@@ -339,7 +339,7 @@ impl Household {
     }
 
     /// Makes `to` lead the group that `from` leads, with its music and queue.
-    pub(crate) fn hand_over(&mut self, from: &str, to: &str) {
+    pub fn hand_over(&mut self, from: &str, to: &str) {
         let old = self.player_mut(from);
         let (mut transport, queue) =
             (std::mem::take(&mut old.transport), std::mem::take(&mut old.queue));

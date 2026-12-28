@@ -3,7 +3,11 @@
 pub(crate) mod control;
 pub(crate) mod library;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 
@@ -100,6 +104,8 @@ pub struct SonosController {
     pub(crate) store: Store,
     pub(crate) cache: control::Cache,
     pub(crate) clips: Option<Arc<dyn ClipHost>>,
+    /// Who edits which list, in this process. See `library::turn`.
+    pub(crate) turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl SonosController {
@@ -107,6 +113,7 @@ impl SonosController {
         let ControllerConfig { caller, store, discovery, clips, timeout } = config;
         let soap = SoapClient::new(timeout)?;
         let household = Household::new(soap, discovery, store.clone(), caller);
-        Ok(Self { household, store, cache: control::Cache::default(), clips })
+        let (cache, turns) = (control::Cache::default(), Mutex::default());
+        Ok(Self { household, store, cache, clips, turns })
     }
 }

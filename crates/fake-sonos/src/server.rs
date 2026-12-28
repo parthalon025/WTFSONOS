@@ -102,11 +102,11 @@ fn http(status: u16, content_type: &str, body: &[u8]) -> Vec<u8> {
 }
 
 /// Handles one SOAP request the way a strict speaker would. True when the answer gets lost.
-fn control(shared: &Mutex<Shared>, player: &str, incoming: &Incoming) -> (u16, String, bool) {
+fn control(all: &Arc<Mutex<Shared>>, player: &str, incoming: &Incoming) -> (u16, String, bool) {
     let Some((service, action, mut args)) = parse(incoming) else {
         return (400, String::new(), false);
     };
-    let mut shared = lock(shared);
+    let mut shared = lock(all);
     let supported = shared.household.player(player).services().contains(&service.as_str());
     if services::control_path(&service) != Some(incoming.path.as_str()) || !supported {
         return (404, String::new(), false);
@@ -142,6 +142,15 @@ fn control(shared: &Mutex<Shared>, player: &str, incoming: &Incoming) -> (u16, S
             Event::Meanwhile(change) => change(&mut shared.household),
             Event::Refuses(code) => result = Some(Err(code)),
             Event::LosesAnswer => lost = true,
+            Event::NeverArrives => return (500, String::new(), true),
+            Event::ActsLater(delay) => {
+                let all = all.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    let _ = services::control(&mut lock(&all).household, &request);
+                });
+                return (500, String::new(), true);
+            }
         }
     }
     let result = result.unwrap_or_else(|| services::control(&mut shared.household, &request));
@@ -174,7 +183,8 @@ fn control(shared: &Mutex<Shared>, player: &str, incoming: &Incoming) -> (u16, S
 fn due(shared: &mut Shared, action: &str) -> Vec<Event> {
     let mut due = Vec::new();
     for mut planned in std::mem::take(&mut shared.planned) {
-        match (planned.action == action, planned.skip) {
+        let any = planned.action == "*" && action != "GetZoneGroupState";
+        match (any || planned.action == action, planned.skip) {
             (true, 0) => due.push(planned.event),
             (same, _) => {
                 planned.skip -= usize::from(same);

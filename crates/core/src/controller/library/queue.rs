@@ -3,9 +3,9 @@
 //! Every edit holds a [`Turn`], names the queue it was planned on, and stops when it meets another
 //! one. An addition cannot name one: what it did is read afterwards.
 
-use std::{fs::File, ops::Range};
+use std::ops::Range;
 
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 pub(super) use super::order::find as find_place;
 use super::{
@@ -22,8 +22,10 @@ use crate::{
     types::{Item, ItemId, ItemKind, ItemPage, PlayMode, QueuePlace, RoomId, SavedQueue},
 };
 
-/// How often the list is read to see whether an addition arrived whose answer was lost.
+/// How often the list is read to see whether an edit was made whose answer was lost.
 const LOOKS: u32 = 20;
+/// And for how many seconds, when the speaker does not answer that either.
+const LONGEST_LOOK: u64 = 15;
 
 /// The queue's address is named after the speaker that holds it.
 pub(super) fn queue_uri(lead: &RoomId) -> String {
@@ -38,20 +40,25 @@ pub(crate) async fn lead(c: &SonosController, room: &RoomId) -> Result<RoomId> {
 
 /// The right to edit the queue of `lead`, until it is dropped. Requests go to that very room: when
 /// it stops leading, it refuses them, and no other queue is touched.
-struct Turn {
+pub(crate) struct Turn {
     lead: RoomId,
-    _lock: File,
+    _turn: super::Turn,
 }
 
-async fn turn(c: &SonosController, room: &RoomId) -> Result<Turn> {
-    let mut lead = lead(c, room).await?;
+/// Ask for it before anything else: what a person pressed last must come last.
+pub(crate) async fn turn(c: &SonosController, room: &RoomId) -> Result<Turn> {
+    // As far as is known, because asking the speakers could change the order.
+    let mut lead = match c.household.topology().await?.group_of(room) {
+        Ok(group) => group.coordinator().id.clone(),
+        Err(_) => lead(c, room).await?,
+    };
     loop {
         let name = format!("queue-{}", items::fingerprint(lead.as_str()));
-        let lock = super::turn(c, &name).await?;
-        // The groups may have changed while this waited.
+        let turn = super::turn(c, &name, super::limit(super::LONGEST_TURN)).await?;
+        // The groups may have changed since.
         let now = self::lead(c, room).await?;
         if now == lead {
-            return Ok(Turn { lead, _lock: lock });
+            return Ok(Turn { lead, _turn: turn });
         }
         lead = now;
     }
@@ -147,18 +154,17 @@ pub(super) async fn note_place(c: &SonosController, lead: &RoomId, track: u32) -
     history::set_queue_place(c, lead, place)
 }
 
-/// Like [`history::set_queue_place`], after something that is done and must not look like a failure.
+/// Like [`history::set_queue_place`], when a failure must not stop the music or look like its fault.
 fn keep_place(c: &SonosController, lead: &RoomId, place: Option<QueuePlace>) {
-    if let Err(error) = history::set_queue_place(c, lead, place) {
-        tracing::warn!("the place in a queue was not saved: {error}");
-    }
+    super::or_warn("the place in a queue was not saved", history::set_queue_place(c, lead, place));
 }
 
 /// Notes where the queue is, before something else takes over as the source.
-pub(crate) async fn remember_place(c: &SonosController, lead: &RoomId) -> Result<()> {
+pub(crate) async fn remember_place(c: &SonosController, turn: &Turn) -> Result<()> {
+    let lead = &turn.lead;
     if from_queue(c, lead).await? {
         let track = position(c, To::Room(lead)).await?.track;
-        note_place(c, lead, track).await?;
+        keep_place(c, lead, place_at(c, lead, track).await?.0);
     }
     Ok(())
 }
@@ -178,15 +184,15 @@ async fn select_queue(c: &SonosController, lead: &RoomId) -> Result<bool> {
 
 /// Makes the group play its queue again, at the song it last played there. It does not start
 /// playing.
-pub(crate) async fn return_to_queue(c: &SonosController, room: RoomId) -> Result<()> {
-    let Turn { lead, _lock } = turn(c, &room).await?;
-    if !select_queue(c, &lead).await? {
+pub(crate) async fn return_to_queue(c: &SonosController, turn: &Turn) -> Result<()> {
+    let lead = &turn.lead;
+    if !select_queue(c, lead).await? {
         return Ok(());
     }
-    let Some(place) = history::queue_place(c, &lead)? else { return Ok(()) };
-    let (songs, _) = songs(c, &lead).await?;
+    let Some(place) = history::queue_place(c, lead) else { return Ok(()) };
+    let (songs, _) = songs(c, lead).await?;
     match find_or_number(&songs, &place) {
-        Some(index) => seek_track(c, &lead, one_based(index)).await,
+        Some(index) => seek_track(c, lead, one_based(index)).await,
         None => Ok(()),
     }
 }
@@ -199,6 +205,12 @@ fn find_or_number(songs: &[String], place: &QueuePlace) -> Option<usize> {
 
 fn songs_of(page: &items::Page) -> Vec<String> {
     page.objects.iter().map(|object| items::song(items::uri_of(object))).collect()
+}
+
+/// Tells one queue from another: which songs, in which order, how many. A length alone would take
+/// somebody else's edit for ours.
+fn checksum(songs: &[String]) -> String {
+    items::fingerprint(&songs.join("\n"))
 }
 
 /// Every entry of the queue by its song, and the list's update id.
@@ -231,48 +243,49 @@ pub async fn play_item(
     item: ItemId,
     mode: PlayMode,
 ) -> Result<()> {
+    let turn = turn(c, &room).await?;
     let playable = items::resolve(c, &item, Some(&room)).await?;
-    play(c, &room, &playable, mode).await
+    play(c, &turn, &playable, mode).await
 }
 
 /// Plays, or adds to the queue, something already resolved.
 pub(super) async fn play(
     c: &SonosController,
-    room: &RoomId,
+    turn: &Turn,
     what: &Playable,
     mode: PlayMode,
 ) -> Result<()> {
     if mode == PlayMode::Replace {
-        return play_now(c, room, what, None).await;
+        return play_now(c, turn, what, None).await;
     }
     if what.is_stream() {
         let message = "Radio and inputs can only be played now, not added to the queue.";
         return Err(Error::InvalidInput(message.into()));
     }
-    let Turn { lead, _lock } = turn(c, room).await?;
-    if mode == PlayMode::Next { play_next(c, &lead, what).await } else { add(c, &lead, what).await }
+    let lead = &turn.lead;
+    if mode == PlayMode::Next { play_next(c, lead, what).await } else { add(c, lead, what).await }
 }
 
 /// Plays it at once, in place of the queue if it is not a stream. With `shuffle`, the queue is
 /// shuffled or in order afterwards. Nothing changes when the speaker does not take the music.
 pub(super) async fn play_now(
     c: &SonosController,
-    room: &RoomId,
+    turn: &Turn,
     what: &Playable,
     shuffle: Option<bool>,
 ) -> Result<()> {
-    let Turn { lead, _lock } = turn(c, room).await?;
+    let lead = &turn.lead;
     if what.is_stream() {
-        remember_place(c, &lead).await?;
-        set_source(c, To::Room(&lead), &what.uri, &what.metadata).await?;
-        return start(c, To::Room(&lead)).await;
+        remember_place(c, turn).await?;
+        set_source(c, To::Room(lead), &what.uri, &what.metadata).await?;
+        return start(c, To::Room(lead)).await;
     }
-    replace(c, &lead, what, shuffle).await
+    replace(c, lead, what, shuffle).await
 }
 
 /// Adds to the end, or anywhere in shuffle mode.
 async fn add(c: &SonosController, lead: &RoomId, what: &Playable) -> Result<()> {
-    let place = if from_queue(c, lead).await? { None } else { history::queue_place(c, lead)? };
+    let place = if from_queue(c, lead).await? { None } else { history::queue_place(c, lead) };
     let Some(place) = place else {
         let before = length(c, lead).await?;
         return enqueue(c, lead, what, 0, false, before).await.map(drop);
@@ -297,7 +310,7 @@ async fn play_next(c: &SonosController, lead: &RoomId, what: &Playable) -> Resul
     let place = if playing {
         queue.position().await?
     } else {
-        history::queue_place(c, lead)?.and_then(|place| find_or_number(&queue.songs, &place))
+        history::queue_place(c, lead).and_then(|place| find_or_number(&queue.songs, &place))
     };
     let at = place.map_or(1, |place| one_based(place) + 1);
     let added = enqueue(c, lead, what, at, true, count(&queue.songs)).await?;
@@ -321,7 +334,13 @@ async fn replace(
         "The new music was added to the queue, but the old songs are still in it.";
     const EMPTY: &str = "The old queue was cleared, but the speaker did not take the new music \
                          again, so the queue is empty.";
-    let old_stays = |cause| unfinished(OLD_STAYS, cause);
+    const UNSURE: &str = "The old queue was cleared, but the speaker did not say whether the new \
+                          music was added again.";
+    let old_stays = |cause| match cause {
+        // Nobody knows whether they are.
+        Error::Unfinished { .. } => cause,
+        _ => unfinished(OLD_STAYS, cause),
+    };
     let (before, _) = songs(c, lead).await?;
     let old = count(&before);
     let added = enqueue(c, lead, what, 0, false, old).await?;
@@ -330,24 +349,25 @@ async fn replace(
     }
     let was_shuffled = shuffle == Some(false) && stop_shuffle(c, lead).await.map_err(old_stays)?;
     let (after, update_id) = songs(c, lead).await.map_err(old_stays)?;
-    if count(&after) != old + added {
+    if count(&after) != old + added || !order::holds(&after, &before) {
         // Somebody else changed the queue meanwhile. It is not ours to clear.
         return Err(old_stays(Error::ListChanged));
     }
     if !was_shuffled && after.starts_with(&before) {
-        remove_first(c, lead, update_id, old, added).await.map_err(old_stays)?;
+        let rest = &after[before.len()..];
+        remove_first(c, lead, update_id, old, rest).await.map_err(old_stays)?;
     } else {
         // The new songs are scattered between the old ones. Taking those out would need a request
         // for each gap, and leave half a queue when one fails.
         clear(c, lead, Some(update_id)).await.map_err(old_stays)?;
-        match enqueue(c, lead, what, 0, false, 0).await {
-            Err(unknown @ Error::Unfinished { .. }) => return Err(unknown),
-            Err(_) => {
-                let again = enqueue(c, lead, what, 0, false, 0).await;
-                again.map_err(|cause| unfinished(EMPTY, cause))?;
-            }
-            Ok(_) => {}
+        let mut again = enqueue(c, lead, what, 0, false, 0).await;
+        if again.as_ref().is_err_and(|error| !matches!(error, Error::Unfinished { .. })) {
+            again = enqueue(c, lead, what, 0, false, 0).await;
         }
+        again.map_err(|error| match error {
+            Error::Unfinished { cause, .. } => unfinished(UNSURE, *cause),
+            refused => unfinished(EMPTY, refused),
+        })?;
     }
     // The poller notes the new place while the queue plays.
     keep_place(c, lead, None);
@@ -378,16 +398,36 @@ async fn remove_first(
     lead: &RoomId,
     update_id: u32,
     count: u32,
-    rest: u32,
+    rest: &[String],
 ) -> Result<()> {
     if count == 0 {
         return Ok(());
     }
-    match remove_range(c, lead, update_id, 1, count).await {
-        // Its answer was lost, but it is done.
-        Err(lost) if lost.unanswered() && length(c, lead).await? == rest => Ok(()),
-        other => other.map(drop),
+    settle(c, lead, rest, remove_range(c, lead, update_id, 1, count).await).await.map(drop)
+}
+
+/// When the answer to a removal or a move is lost, waits until the queue has the checksum of the
+/// `wanted` songs. Then there is no answer, but it is done. Asking again could change another copy
+/// of a song.
+async fn settle<T>(
+    c: &SonosController,
+    lead: &RoomId,
+    wanted: &[String],
+    answer: Result<T>,
+) -> Result<Option<T>> {
+    let lost = match answer {
+        Err(error) if error.unanswered() => error,
+        answer => return answer.map(Some),
+    };
+    let wanted = checksum(wanted);
+    let until = Instant::now() + super::limit(LONGEST_LOOK);
+    for _ in (0..LOOKS).take_while(|_| Instant::now() < until) {
+        if songs(c, lead).await.is_ok_and(|(now, _)| checksum(&now) == wanted) {
+            return Ok(None);
+        }
+        sleep(super::pause()).await;
     }
+    Err(unfinished("The speaker did not say whether the queue was changed.", lost))
 }
 
 /// Empties the queue. With `update_id`, only while it is still that one.
@@ -395,13 +435,14 @@ async fn clear(c: &SonosController, lead: &RoomId, update_id: Option<u32>) -> Re
     if let Some(update_id) = update_id {
         // Only a removal of a range can name the queue it is meant for.
         let total = unchanged_queue(c, lead, update_id).await?;
-        match remove_first(c, lead, update_id, total, 0).await {
+        match remove_first(c, lead, update_id, total, &[]).await {
             // That a range can be the whole queue is not confirmed on real speakers.
             Err(Error::Refused { .. }) => drop(unchanged_queue(c, lead, update_id).await?),
             other => return other,
         }
     }
-    transport(c, To::Room(lead), "RemoveAllTracksFromQueue", &[]).await.map(drop)
+    let cleared = transport(c, To::Room(lead), "RemoveAllTracksFromQueue", &[]).await;
+    settle(c, lead, &[], cleared).await.map(drop)
 }
 
 fn count(songs: &[String]) -> u32 {
@@ -444,7 +485,8 @@ pub(super) async fn add_once(
         answer => return answer,
     };
     let mut last = None;
-    for _ in 0..LOOKS {
+    let until = Instant::now() + super::limit(LONGEST_LOOK);
+    for _ in (0..LOOKS).take_while(|_| Instant::now() < until) {
         sleep(super::pause()).await;
         let now = items::browse(c, to, list, 0, 1).await.ok().map(|page| page.total);
         // Twice the same, so that it is not still being filled.
@@ -453,10 +495,8 @@ pub(super) async fn add_once(
         }
         last = now;
     }
-    match last {
-        Some(total) if total <= before => Err(lost),
-        _ => Err(unfinished("The speaker did not say whether the music was added.", lost)),
-    }
+    // Not even an unchanged list is a no: the speaker may only be slow.
+    Err(unfinished("The speaker did not say whether the music was added.", lost))
 }
 
 /// A queue while songs are moved in it: what it holds, as far as we know.
@@ -495,6 +535,10 @@ impl<'a> Queue<'a> {
     /// Where the speaker is in it, 0-based.
     async fn position(&mut self) -> Result<Option<usize>> {
         let now = position(self.c, To::Room(self.lead)).await?;
+        if !from_queue(self.c, self.lead).await? {
+            // Somebody chose something else. Then this is not a place in the queue.
+            return Err(Error::ListChanged);
+        }
         let Some(index) = usize::try_from(now.track).ok().and_then(|track| track.checked_sub(1))
         else {
             return Ok(None);
@@ -566,7 +610,7 @@ pub async fn play_queue_position(
     index: u32,
     update_id: Option<u32>,
 ) -> Result<()> {
-    let Turn { lead, _lock } = turn(c, &room).await?;
+    let Turn { lead, _turn } = turn(c, &room).await?;
     let track = index.checked_add(1).ok_or(Error::ItemNotFound)?;
     let (place, now) = place_at(c, &lead, track).await?;
     if update_id.is_some_and(|update_id| update_id != now) {
@@ -584,6 +628,16 @@ pub async fn play_queue_position(
 
 async fn length(c: &SonosController, lead: &RoomId) -> Result<u32> {
     Ok(items::browse(c, To::Room(lead), "Q:0", 0, 1).await?.total)
+}
+
+/// The queue's songs, when it is still the one the caller read.
+async fn unchanged_songs(
+    c: &SonosController,
+    lead: &RoomId,
+    update_id: u32,
+) -> Result<Vec<String>> {
+    let (songs, now) = songs(c, lead).await?;
+    if now == update_id { Ok(songs) } else { Err(Error::ListChanged) }
 }
 
 /// The queue's length, when it is still the one the caller read.
@@ -618,20 +672,27 @@ pub async fn remove_from_queue(
     update_id: u32,
 ) -> Result<()> {
     const PART: &str = "Only some of the songs were removed.";
-    let Turn { lead, _lock } = turn(c, &room).await?;
-    let total = unchanged_queue(c, &lead, update_id).await?;
+    let Turn { lead, _turn } = turn(c, &room).await?;
+    let mut rest = unchanged_songs(c, &lead, update_id).await?;
+    let total = count(&rest);
     indexes.sort_unstable();
     indexes.dedup();
     if indexes.last().is_some_and(|&last| last >= total) {
         return Err(Error::InvalidInput("That track is not in the queue.".into()));
     }
     // Neighbours go in one request. From the end, so that earlier places do not move.
-    let mut left = update_id;
+    let mut now = Some(update_id);
     for run in indexes.chunk_by(|a, b| a + 1 == *b).rev() {
-        let count = u32::try_from(run.len()).unwrap_or(total);
-        let removed = remove_range(c, &lead, left, run[0] + 1, count).await;
-        let first = run.last() == indexes.last();
-        left = removed.map_err(|cause| if first { cause } else { unfinished(PART, cause) })?;
+        // Without an answer to the last removal, nobody knows which queue this one is.
+        let named = now.ok_or_else(|| unfinished(PART, Error::Unreachable))?;
+        let removed = remove_range(c, &lead, named, run[0] + 1, run.len() as u32).await;
+        let first = count(&rest) == total;
+        rest.drain(run[0] as usize..run[0] as usize + run.len());
+        now = settle(c, &lead, &rest, removed).await.map_err(|error| match error {
+            Error::Unfinished { .. } => error,
+            _ if first => error,
+            _ => unfinished(PART, error),
+        })?;
     }
     Ok(())
 }
@@ -644,8 +705,9 @@ pub async fn move_in_queue(
     insert_before: u32,
     update_id: u32,
 ) -> Result<()> {
-    let Turn { lead, _lock } = turn(c, &room).await?;
-    let total = unchanged_queue(c, &lead, update_id).await?;
+    let Turn { lead, _turn } = turn(c, &room).await?;
+    let mut songs = unchanged_songs(c, &lead, update_id).await?;
+    let total = self::count(&songs);
     let end = start.checked_add(count).filter(|&end| count > 0 && end <= total);
     let Some(end) = end.filter(|_| insert_before <= total) else {
         return Err(Error::InvalidInput("Those tracks cannot be moved there.".into()));
@@ -653,7 +715,9 @@ pub async fn move_in_queue(
     if (start..=end).contains(&insert_before) {
         return Ok(());
     }
-    reorder(c, &lead, start + 1, count, insert_before + 1, update_id).await
+    let moved = reorder(c, &lead, start + 1, count, insert_before + 1, update_id).await;
+    order::shift(&mut songs, start as usize..end as usize, insert_before as usize);
+    settle(c, &lead, &songs, moved).await.map(drop)
 }
 
 /// Moves `count` tracks from the 1-based `start` to before the 1-based `before`.
@@ -677,7 +741,7 @@ async fn reorder(
 }
 
 pub async fn clear_queue(c: &SonosController, room: RoomId, update_id: Option<u32>) -> Result<()> {
-    let Turn { lead, _lock } = turn(c, &room).await?;
+    let Turn { lead, _turn } = turn(c, &room).await?;
     clear(c, &lead, update_id).await?;
     keep_place(c, &lead, None);
     Ok(())
@@ -689,7 +753,7 @@ pub async fn save_queue_as_playlist(
     title: String,
 ) -> Result<SavedQueue> {
     let title = items::name(&title)?;
-    let Turn { lead, _lock } = turn(c, &room).await?;
+    let Turn { lead, _turn } = turn(c, &room).await?;
     let to = To::Room(&lead);
     let before = length(c, &lead).await?;
     if before == 0 {

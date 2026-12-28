@@ -1,5 +1,7 @@
 //! Remembers what a room is doing before PC sound or an announcement replaces it, and puts it back.
 
+use tokio::time::timeout;
+
 use super::queue;
 use crate::{
     controller::SonosController,
@@ -59,13 +61,7 @@ pub async fn capture_playback(c: &SonosController, room: RoomId) -> Result<Playb
     let to = To::Room(&snapshot.room);
     let media = queue::media(c, to).await?;
     let position = queue::position(c, to).await?;
-    let info = c.household.call(to, Service::AvTransport, "GetTransportInfo", &[]).await?;
-    snapshot.state = match info.text("CurrentTransportState")? {
-        "PLAYING" => PlaybackState::Playing,
-        "PAUSED_PLAYBACK" => PlaybackState::Paused,
-        "TRANSITIONING" => PlaybackState::Transitioning,
-        _ => PlaybackState::Stopped,
-    };
+    snapshot.state = state(c, to).await?;
     snapshot.track = (media.uri == queue::queue_uri(&coordinator)).then_some(position.track);
     if let Some(track) = snapshot.track {
         snapshot.place = queue::place_at(c, &coordinator, track).await?.0;
@@ -78,12 +74,59 @@ pub async fn capture_playback(c: &SonosController, room: RoomId) -> Result<Playb
 /// Every step is tried: one refusal must not leave the rest undone. When the speaker does not take
 /// what it did before, its queue is loaded without playing, and `CannotGoBack` says so.
 ///
+/// When somebody chose something else meanwhile, only the volume is put back.
+///
 /// Of two failures the one of the source is returned, because it decides whether to try again: what
 /// the room has now may be an address of ours, and its next Play would fail without a word.
 pub async fn restore_playback(c: &SonosController, snapshot: PlaybackSnapshot) -> Result<()> {
-    let levels = restore_levels(c, &snapshot).await;
-    let source = restore_source(c, &snapshot).await;
-    source.and(levels)
+    let now = queue::media(c, To::Room(&snapshot.room)).await.map(|media| media.uri);
+    restore(c, &snapshot, Left::With(now.as_deref().unwrap_or_default())).await
+}
+
+/// How we left a room, to notice what somebody chose since.
+pub(super) enum Left<'a> {
+    /// With this address as its source.
+    With(&'a str),
+    /// On its own, playing nothing.
+    Silent,
+}
+
+pub(super) async fn restore(
+    c: &SonosController,
+    snapshot: &PlaybackSnapshot,
+    left: Left<'_>,
+) -> Result<()> {
+    let levels = restore_levels(c, snapshot).await;
+    // What somebody just chose may still be on its way, and an edit moves the song to go back to.
+    // But no room is left with an address of ours because of a long one.
+    let _turn = timeout(super::limit(5), queue::turn(c, &snapshot.room)).await;
+    if chosen_since(c, &snapshot.room, left).await.unwrap_or(false) {
+        return levels;
+    }
+    restore_source(c, snapshot).await.and(levels)
+}
+
+async fn chosen_since(c: &SonosController, room: &RoomId, left: Left<'_>) -> Result<bool> {
+    let to = To::Room(room);
+    match left {
+        Left::With(address) => {
+            let now = queue::media(c, to).await?.uri;
+            // A speaker may name the same address with a scheme of its own.
+            let known = address.split_once("://").map_or(address, |(_, rest)| rest);
+            Ok(!now.is_empty() && (known.is_empty() || !now.contains(known)))
+        }
+        Left::Silent => Ok(state(c, to).await? == PlaybackState::Playing),
+    }
+}
+
+async fn state(c: &SonosController, to: To<'_>) -> Result<PlaybackState> {
+    let info = c.household.call(to, Service::AvTransport, "GetTransportInfo", &[]).await?;
+    Ok(match info.text("CurrentTransportState")? {
+        "PLAYING" => PlaybackState::Playing,
+        "PAUSED_PLAYBACK" => PlaybackState::Paused,
+        "TRANSITIONING" => PlaybackState::Transitioning,
+        _ => PlaybackState::Stopped,
+    })
 }
 
 /// Writes only what differs. The level was read from the speaker, so no cap applies to it.

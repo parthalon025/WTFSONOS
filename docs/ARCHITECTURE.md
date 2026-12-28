@@ -111,12 +111,14 @@ Use `c.household.call(to, service, action, args)`. Never build a `SoapClient` in
 
 Everything that edits a queue is in `library/queue.rs`, under these rules:
 
-- **One edit at a time.** `turn` is a lock on a file in the data folder, one for each coordinator, so it also holds between the window and the MCP processes. Favorites use the same kind of lock. In the interface, `run` in `state.tsx` sends a command of `ONCE` only once while it runs.
+- **One edit at a time, and the last press wins.** `queue::turn` gives turns in the order they were asked for, one line for each coordinator. Behind it is a lock on a file in the data folder, which holds between the window and the MCP processes but knows no order. Whatever chooses a source takes a turn too, before it asks a speaker anything. It waits up to 12 seconds, then says so (`Error::Busy`). Favorites and announcements use the same kind of turn. In the interface, `run` in `state.tsx` ignores a command of `ONCE` that only repeats the latest press while it runs.
+- **What only this PC keeps never stops the music.** Without the lock file, or with a damaged history, a warning is logged (`or_warn`).
+- **A room that is put back** takes a turn for at most 5 seconds. When somebody chose something else meanwhile, only its volume is put back (`snapshot::restore`).
 - **Every removal and move carries the `UpdateID` of the queue it was planned on.** A move does not return the new id: the part of the queue that the next move is about is read again and compared. Anything unexpected ends the edit.
 - **Requests go to `To::Room(lead)`**, not to whoever leads by now. A room that lost the lead refuses them, and no other queue is touched.
 - **What was added is found by comparing the queue before and after**, as a sequence on both sides of the current song (`library/order.rs`). Songs can be in a queue more than once, so never look for "the song".
 - **"Replace" adds first.** When the old songs are still one block, they go in one request. Otherwise the whole queue goes and the music is added again. An error says what the queue holds then (`Error::Unfinished`).
-- **A lost answer to an addition** is settled by reading the list (`add_once`). Never tell a person to add again before that.
+- **A lost answer** to an addition or a removal is settled by reading the list again. An addition by its length (`add_once`), a removal or a move by a checksum of the songs and their order (`settle`), which another app's edit cannot match by chance. When that does not tell, the result is said to be unknown. Never tell a person to try again.
 - **The place to return to after radio is a song** with its neighbours (`QueuePlace`), not a number.
 
 Removing a whole queue with `RemoveTrackRangeFromQueue` is not confirmed on real speakers. It is tried first because `RemoveAllTracksFromQueue` takes no `UpdateID`; that one follows when a speaker refuses the range.
@@ -261,7 +263,7 @@ Our pages come before those of Tauri's template and end the program themselves, 
 - `fake.state()` arranges and checks speakers. Do not hold it across an `await`.
 - `fake.commands()` is what the speakers were told, in order.
 - `fake.break_room(room, Fault::…)` and `fake.heal(room)` switch faults: offline, UPnP off, slow, hangs up, garbage, or a chosen UPnP error.
-- `fake.at(action, skip, Event::…)` plans one event for a request: a refusal, a lost answer, or with `fake.meanwhile` something another app does just before it.
+- `fake.at(action, skip, Event::…)` plans one event for a request: a refusal, a lost answer or request, a late one, or with `fake.meanwhile` something another app does just before it.
 - `fake.move_room(room)` changes a speaker's address.
 
 The fake does not use the core, so it cannot repeat the core's mistakes. Where hardware behaviour is not confirmed, the fake is a guess, such as that the play mode stays with the queue while a station plays.

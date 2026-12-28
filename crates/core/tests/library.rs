@@ -964,6 +964,42 @@ async fn an_assistants_announcement_is_capped() {
     assert_eq!(s.fake.state().primary(BOATHOUSE).volume, 80);
 }
 
+/// The clip lasts most of a second.
+const DURING_THE_CLIP: Duration = Duration::from_millis(400);
+
+#[tokio::test]
+async fn what_a_person_chooses_during_an_announcement_stays() {
+    for item in ["SQ:1", "FV:2/1"] {
+        let s = setup().await;
+        s.fake.state().primary_mut(WORKSHOP).transport.track = 4;
+        let (said, chosen) = tokio::join!(s.announce(&[WORKSHOP], Some(45)), async {
+            tokio::time::sleep(DURING_THE_CLIP).await;
+            assert_eq!(s.uri(WORKSHOP), CLIP);
+            s.c.play_item(s.room(WORKSHOP), item.into(), PlayMode::Replace).await
+        });
+        said.unwrap();
+        chosen.unwrap();
+        assert_eq!(s.plays_queue(WORKSHOP), item == "SQ:1", "{}", s.uri(WORKSHOP));
+        assert_eq!(s.at(WORKSHOP), (1, "PLAYING"), "{item}");
+        assert_eq!(s.fake.state().primary(WORKSHOP).volume, 20, "{item}");
+    }
+}
+
+#[tokio::test]
+async fn a_room_that_stepped_out_and_got_other_music_does_not_rejoin() {
+    let s = setup().await;
+    s.fake.state().group(&[WORKSHOP, BOATHOUSE, LIGHTHOUSE]);
+    let (said, chosen) = tokio::join!(s.announce(&[WORKSHOP], None), async {
+        tokio::time::sleep(DURING_THE_CLIP).await;
+        s.c.play_item(s.room(BOATHOUSE), "FV:2/1".into(), PlayMode::Replace).await
+    });
+    said.unwrap();
+    chosen.unwrap();
+    assert_eq!(s.fake.state().grouped_with(WORKSHOP), [WORKSHOP, LIGHTHOUSE]);
+    assert_eq!(s.at(BOATHOUSE), (1, "PLAYING"));
+    assert!(s.uri(BOATHOUSE).starts_with("x-rincon-mp3radio:"));
+}
+
 #[tokio::test]
 async fn a_source_that_cannot_be_chosen_again_leaves_the_queue_and_not_the_clip() {
     let s = setup().await;
@@ -1022,7 +1058,7 @@ async fn a_room_that_is_unplugged_does_not_silence_the_others() {
 }
 
 #[tokio::test]
-async fn a_track_heard_without_its_account_is_replayed_with_one() {
+async fn a_track_heard_in_a_queue_is_replayed_without_a_guessed_account() {
     let s = setup().await;
     s.fake.state().primary_mut(WORKSHOP).queue[1].uri =
         Some("x-sonos-spotify:spotify%3atrack%3a1?sid=9&sn=1".into());
@@ -1032,7 +1068,8 @@ async fn a_track_heard_without_its_account_is_replayed_with_one() {
     s.fake.forget_requests();
     s.c.play_item(s.room(BOATHOUSE), heard.id, PlayMode::Replace).await.unwrap();
     let metadata = s.fake.commands()[0].arg("EnqueuedURIMetaData").unwrap().to_owned();
-    assert!(metadata.contains("SA_RINCON2311_X_#Svc2311-0-Token"), "{metadata}");
+    // A place in a queue beside the account of a service is refused by real speakers.
+    assert!(metadata.contains("Track 2") && !metadata.contains("SA_RINCON"), "{metadata}");
 }
 
 #[tokio::test]

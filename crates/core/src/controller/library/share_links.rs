@@ -195,10 +195,11 @@ pub async fn play_share_link(
     mode: PlayMode,
 ) -> Result<()> {
     let link = parse(&url)?;
+    let turn = queue::turn(c, &room).await?;
     let not_linked = || Error::ServiceNotLinked { service: link.service.name().to_owned() };
     for service_type in offered(c, link.service).await? {
         let what = playable(&link, service_type);
-        match queue::play(c, &room, &what, mode).await {
+        match queue::play(c, &turn, &what, mode).await {
             Err(Error::Refused { action, .. }) if action == "AddURIToQueue" => {}
             Err(Error::UnsupportedFormat) => {}
             other => return other,

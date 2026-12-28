@@ -42,8 +42,9 @@ export type ViewId =
 
 /**
  * Commands that add, remove or replace something, and can take seconds. The same one again before
- * it ends is a second press of the button, not a second wish. Other commands, such as the next
- * track, are meant as often as they are pressed.
+ * it ends is a second press of the button, not a second wish, unless something else was pressed in
+ * between: the last press wins. Other commands, such as the next track, are meant as often as they
+ * are pressed.
  */
 const ONCE: ReadonlySet<CommandName> = new Set<CommandName>([
   'play_item',
@@ -86,7 +87,7 @@ export interface AppState {
   show: (view: ViewId) => void;
   run: Run;
   failure: ErrorReport | null;
-  /** A short confirmation of the last action. */
+  /** A short confirmation of the last action, or that it takes longer. */
   said: string;
   say: (text: string) => void;
   dismiss: () => void;
@@ -103,6 +104,8 @@ export function useApp(): AppState {
 
 const ROOM_KEY = 'wtfs.room';
 const SAID_MS = 5000;
+/** After this time a command that still runs, or waits for another one, is said to. */
+const SLOW_MS = 1000;
 
 /**
  * The room a person picked in any window, until the app ends or the default room changes. Storage is
@@ -176,7 +179,8 @@ export function AppProvider({ fresh = false, children }: { fresh?: boolean; chil
     [read],
   );
 
-  const running = useRef(new Map<string, unknown>());
+  const latest = useRef<{ key: string; outcome: unknown } | null>(null);
+  const [slow, setSlow] = useState(0);
   const run = useCallback<Run>(
     <K extends CommandName>(command: K, ...args: CommandArgs<K>) => {
       type Outcome = ReturnType<typeof send>;
@@ -192,13 +196,24 @@ export function AppProvider({ fresh = false, children }: { fresh?: boolean; chil
           return null;
         }
       };
-      if (!ONCE.has(command)) return send();
+      if (!ONCE.has(command)) {
+        latest.current = null;
+        return send();
+      }
       const key = JSON.stringify([command, ...args]);
       // The second press gets what the first one gives.
-      const first = running.current.get(key) as Outcome | undefined;
-      if (first) return first;
-      const outcome = send().finally(() => running.current.delete(key));
-      running.current.set(key, outcome);
+      if (latest.current?.key === key) return latest.current.outcome as Outcome;
+      let shown = false;
+      const timer = setTimeout(() => {
+        shown = true;
+        setSlow((count) => count + 1);
+      }, SLOW_MS);
+      const outcome: Outcome = send().finally(() => {
+        clearTimeout(timer);
+        if (shown) setSlow((count) => count - 1);
+        if (latest.current?.outcome === outcome) latest.current = null;
+      });
+      latest.current = { key, outcome };
       return outcome;
     },
     [backend],
@@ -325,7 +340,7 @@ export function AppProvider({ fresh = false, children }: { fresh?: boolean; chil
     show,
     run,
     failure,
-    said,
+    said: said || (slow > 0 ? 'Still working on it…' : ''),
     say,
     dismiss: () => {
       setFailure(null);

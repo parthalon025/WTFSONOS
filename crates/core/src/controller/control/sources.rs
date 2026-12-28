@@ -11,13 +11,11 @@ use crate::{
 };
 
 pub async fn switch_source(c: &SonosController, room: RoomId, source: SourceChoice) -> Result<()> {
-    // The URI names a coordinator, so the groups are read first.
-    let topology = c.household.refresh().await?;
-    let coordinator = topology.group_of(&room)?.coordinator().id.clone();
+    let turn = queue::turn(c, &room).await?;
     match source {
         SourceChoice::Tv => {
             require(c, &room, "a TV input", |can| can.tv).await?;
-            queue::remember_place(c, &coordinator).await?;
+            queue::remember_place(c, &turn).await?;
             // The room itself takes the TV, leaving a group it only follows.
             let uri = format!("x-sonos-htastream:{room}:spdif");
             load(c, To::Room(&room), &uri, "").await?;
@@ -26,13 +24,13 @@ pub async fn switch_source(c: &SonosController, room: RoomId, source: SourceChoi
         }
         SourceChoice::LineIn { room: input } => {
             require(c, &input, "line-in", |can| can.line_in).await?;
-            queue::remember_place(c, &coordinator).await?;
+            queue::remember_place(c, &turn).await?;
             let uri = format!("x-rincon-stream:{input}");
             load(c, To::Coordinator(&room), &uri, "").await?;
             transport(c, To::Coordinator(&room), "Play", &[("Speed", "1")]).await
         }
         SourceChoice::Queue => {
-            queue::return_to_queue(c, room.clone()).await?;
+            queue::return_to_queue(c, &turn).await?;
             // An empty queue is a fine source with nothing to start.
             match transport(c, To::Coordinator(&room), "Play", &[("Speed", "1")]).await {
                 Err(Error::TransitionUnavailable) => Ok(()),
@@ -57,6 +55,7 @@ pub async fn play_url(
     if !has_host || url.chars().any(|c| c.is_control() || c == ' ') {
         return Err(Error::InvalidInput("Enter an http or https address.".to_owned()));
     }
+    let turn = queue::turn(c, &room).await?;
     let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| url.to_owned());
     let metadata = didl::write(&DidlObject {
         id: "-1".to_owned(),
@@ -66,7 +65,7 @@ pub async fn play_url(
         account: Some(NO_ACCOUNT.to_owned()),
         ..Default::default()
     });
-    queue::remember_place(c, &queue::lead(c, &room).await?).await?;
+    queue::remember_place(c, &turn).await?;
     let to = To::Coordinator(&room);
     load(c, to, url, &metadata).await?;
     transport(c, to, "Play", &[("Speed", "1")]).await

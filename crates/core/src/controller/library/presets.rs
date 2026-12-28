@@ -162,7 +162,8 @@ pub async fn apply_preset(c: &SonosController, id: PresetId) -> Result<()> {
         }
     }
     if let Some((what, shuffle)) = content {
-        queue::play_now(c, &lead, &what, Some(shuffle)).await?;
+        let turn = queue::turn(c, &lead).await?;
+        queue::play_now(c, &turn, &what, Some(shuffle)).await?;
     }
     if present.len() == preset.rooms.len() { Ok(()) } else { Err(Error::RoomNotFound) }
 }

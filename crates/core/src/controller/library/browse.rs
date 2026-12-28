@@ -79,7 +79,7 @@ pub async fn search_library(
     };
     // Turning pages is not a new search.
     if offset == 0 {
-        history::record_search(c, words)?;
+        super::or_warn("the search is not remembered", history::record_search(c, words));
     }
     match page(c, &format!("{category}:{}", percent_encode(words)), offset, limit).await {
         // Speakers may answer "no such folder" for a search without matches.

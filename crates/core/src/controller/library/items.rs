@@ -210,7 +210,7 @@ pub(super) fn reported(uri: String, metadata: String) -> (Playable, DidlObject) 
         let what = Playable { uri, metadata, title: String::new(), kind: ItemKind::Other };
         return (what, DidlObject::default());
     };
-    object.account.get_or_insert_with(|| account(&uri));
+    describe(&mut object, &uri);
     let what = Playable {
         metadata: didl::write(&object),
         title: object.title.clone(),
@@ -220,8 +220,32 @@ pub(super) fn reported(uri: String, metadata: String) -> (Playable, DidlObject) 
     (what, object)
 }
 
-fn account(uri: &str) -> String {
-    didl::account_for(uri).unwrap_or_else(|| didl::NO_ACCOUNT.to_owned())
+/// Prefix of a song's id at a music service, as speakers want it beside the service's account.
+const SONG_ID: &str = "10032020";
+
+/// A song from Apple Music by its id inside the service.
+pub(super) fn describe_apple_song(object: &mut DidlObject, song: &str) {
+    object.id = format!("{SONG_ID}{song}");
+    object.parent_id = "-1".to_owned();
+    object.account = Some(didl::service_account(APPLE_MUSIC));
+}
+
+/// Adds the account to an object that names none, as entries of a queue do. Real speakers refuse an
+/// account of a music service (error 814) beside an id that is only a place in a list.
+fn describe(object: &mut DidlObject, uri: &str) {
+    if object.account.is_some() {
+        return;
+    }
+    let place = object.id.starts_with("Q:") || object.id.starts_with("SQ:") || object.id == "-1";
+    if let Some(song) = apple_song(uri) {
+        describe_apple_song(object, &song);
+    } else {
+        let service = didl::account_for(uri);
+        // Without any account a speaker finds the right one by the address.
+        if !(place && service.is_some() && kind_of(&object.class) == ItemKind::Track) {
+            object.account = Some(service.unwrap_or_else(|| didl::NO_ACCOUNT.to_owned()));
+        }
+    }
 }
 
 /// What to send for an ordinary object. `speaker` is needed only for a folder without an address.
@@ -234,7 +258,7 @@ fn playable(object: &DidlObject, speaker: Option<&str>) -> Result<Playable> {
         (uri, _) => uri.to_owned(),
     };
     let mut described = object.clone();
-    described.account.get_or_insert_with(|| account(&uri));
+    describe(&mut described, &uri);
     Ok(Playable {
         metadata: didl::write(&described),
         title: object.title.clone(),

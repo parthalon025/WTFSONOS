@@ -660,6 +660,36 @@ test('a second press while the first still works does nothing', async () => {
   expect(pressed()).toBe(3);
 });
 
+test('the last press wins, also when it was pressed before', async () => {
+  const { backend, user } = show();
+  await open(user, 'Queue');
+  const answers: (() => void)[] = [];
+  backend.stub('play_queue_position', () => {
+    const answer = Promise.withResolvers<null>();
+    answers.push(() => {
+      answer.resolve(null);
+    });
+    return answer.promise;
+  });
+  const list = await screen.findByRole('list', { name: 'Queue' });
+  const [first, second] = list.querySelectorAll('button.titles');
+  if (!first || !second) throw new Error('no tracks');
+  const asked = () =>
+    sent(backend).flatMap(({ command, args }) =>
+      command === 'play_queue_position' ? [(args as { index: number }).index] : [],
+    );
+  await user.click(first);
+  await user.click(second);
+  await user.dblClick(first);
+  expect(asked()).toEqual([0, 1, 0]);
+  // They take their time, and that is said until the last one is done.
+  expect(await screen.findByText('Still working on it…', {}, { timeout: 3000 })).toBeInTheDocument();
+  for (const answer of answers) answer();
+  await waitFor(() => {
+    expect(screen.queryByText('Still working on it…')).not.toBeInTheDocument();
+  });
+});
+
 test('a removed favorite is gone at once, before the speakers answer', async () => {
   const { backend, user } = show();
   await open(user, 'Music');

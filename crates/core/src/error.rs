@@ -150,10 +150,10 @@ impl Error {
         }
     }
 
-    /// The speaker did not get the request or did not answer, or the room is not there now. Nothing
-    /// is wrong with the request itself, and trying again later can help.
+    /// The speaker did not get the request or did not answer, or the room is not there or busy now.
+    /// Nothing is wrong with the request itself, and trying again later can help.
     pub fn may_pass(&self) -> bool {
-        matches!(self, Self::RoomNotFound | Self::Announcing | Self::NoSpeakers)
+        matches!(self, Self::RoomNotFound | Self::Announcing | Self::Busy | Self::NoSpeakers)
             || matches!(self.kind(), ErrorKind::Unreachable | ErrorKind::UpnpDisabled)
     }
 

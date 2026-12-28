@@ -59,8 +59,11 @@ pub(super) fn played_source(c: &SonosController, id: &str) -> Result<Playable> {
     Ok(Playable { uri: source.uri, metadata: source.metadata, title: item.title, kind: item.kind })
 }
 
-pub(super) fn queue_place(c: &SonosController, lead: &RoomId) -> Result<Option<QueuePlace>> {
-    Ok(c.store.read::<History>()?.queue_songs.remove(lead))
+/// None too when the history cannot be read: the queue then starts at the top.
+pub(super) fn queue_place(c: &SonosController, lead: &RoomId) -> Option<QueuePlace> {
+    super::or_warn("the place in a queue is not known", c.store.read::<History>())?
+        .queue_songs
+        .remove(lead)
 }
 
 pub(super) fn set_queue_place(

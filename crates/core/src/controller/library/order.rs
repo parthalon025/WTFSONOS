@@ -73,6 +73,11 @@ fn follow<'a>(
     places.filter(|&place| old.next_if(|song| **song == list[place]).is_some()).collect()
 }
 
+/// Whether all of `before` is still there, in the same order, whatever was added between.
+pub(super) fn holds(after: &[String], before: &[String]) -> bool {
+    follow(before.iter(), after, 0..after.len()).len() == before.len()
+}
+
 pub(super) fn current(marks: &[Mark]) -> Option<usize> {
     marks.iter().position(|&mark| mark == Mark::Current)
 }

@@ -61,6 +61,10 @@ pub enum Event {
     Refuses(u16),
     /// The speaker acts, and its answer is lost.
     LosesAnswer,
+    /// No answer comes, and the speaker acts only after this time.
+    ActsLater(Duration),
+    /// The request is lost on its way.
+    NeverArrives,
 }
 
 /// An event, and how many requests with this action come before it.
@@ -177,7 +181,8 @@ impl FakeHousehold {
         lock(&self.shared).faults.insert(id, fault);
     }
 
-    /// Plans an event for one request from now on, after `skip` others with the same action.
+    /// Plans an event for one request from now on, after `skip` others with the same action. The
+    /// action `*` is any request but a read of the topology.
     pub fn at(&self, action: &'static str, skip: usize, event: Event) {
         lock(&self.shared).planned.push(Planned { action, skip, event });
     }

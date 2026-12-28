@@ -20,6 +20,7 @@ pub(super) const ACTIONS: [&str; 9] = [
 
 /// What a real speaker answers to an outdated `UpdateID`.
 const STALE_UPDATE_ID: u16 = 1028;
+const UNKNOWN_ITEM: u16 = 814;
 const PLAYLIST_CLASS: &str = "object.container.playlistContainer";
 
 pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
@@ -33,7 +34,7 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
     }
     match r.action.as_str() {
         "AddURIToQueue" => {
-            let added = tracks(h, r.need("EnqueuedURI")?, r.need("EnqueuedURIMetaData")?);
+            let added = described_tracks(h, r)?;
             enqueue(h, r, added)
         }
         "AddMultipleURIsToQueue" => {
@@ -137,7 +138,7 @@ pub(super) fn control(h: &mut Household, r: &Request) -> Answer {
         "AddURIToSavedQueue" => {
             let playlist = saved(h, r)?;
             r.need("AddAtIndex")?;
-            let added = tracks(h, r.need("EnqueuedURI")?, r.need("EnqueuedURIMetaData")?);
+            let added = described_tracks(h, r)?;
             let count = added.len();
             append(h, &playlist, added);
             let length = h.entries.iter().filter(|e| e.parent == playlist).count();
@@ -214,6 +215,16 @@ fn readdressed(mut track: Entry) -> Entry {
 }
 
 /// What an address adds: the tracks of a playlist or library folder, or one track.
+/// A real speaker refuses the account of a music service beside an id that is a place in a list.
+fn described_tracks(h: &Household, r: &Request) -> Result<Vec<Entry>, u16> {
+    let (uri, metadata) = (r.need("EnqueuedURI")?, r.need("EnqueuedURIMetaData")?);
+    let place = ["\"Q:", "\"SQ:"].iter().any(|id| metadata.contains(&format!(" id={id}")));
+    if place && metadata.contains("SA_RINCON") {
+        return Err(UNKNOWN_ITEM);
+    }
+    Ok(tracks(h, uri, metadata))
+}
+
 fn tracks(h: &Household, uri: &str, metadata: &str) -> Vec<Entry> {
     let decoded = uri.split_once('#').map(|(_, id)| id.to_owned());
     let folder = h.entries.iter().find(|e| {
@@ -253,7 +264,7 @@ fn saved(h: &Household, r: &Request) -> Result<String, u16> {
     if !h.entries.iter().any(|e| e.id == playlist && e.parent == "SQ:") {
         return Err(INVALID_ARGS);
     }
-    if sent != 0 && sent != h.update_id {
+    if sent != h.update_id {
         return Err(STALE_UPDATE_ID);
     }
     Ok(playlist.to_owned())

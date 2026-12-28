@@ -5,9 +5,12 @@
 use std::{net::SocketAddr, time::Duration};
 
 use reqwest::header;
-use tokio::{sync::Mutex, time::sleep};
+use tokio::time::sleep;
 
-use super::{queue, snapshot};
+use super::{
+    queue,
+    snapshot::{self, Left},
+};
 use crate::{
     controller::SonosController,
     error::{Error, Result},
@@ -17,12 +20,11 @@ use crate::{
     types::{Announcement, RoomId},
 };
 
-/// One at a time: a second announcement would remember the first as what to go back to.
-static TURN: Mutex<()> = Mutex::const_new(());
-
 /// Time for a speaker to fetch the clip and finish it.
 const TAIL: Duration = Duration::from_millis(750);
 const LONGEST: Duration = Duration::from_secs(60);
+/// How long, in seconds, an announcement waits for others.
+const LONGEST_WAIT: u64 = 120;
 const TIMEOUT: Duration = Duration::from_secs(4);
 /// The key community libraries send. The speaker wants one, and does not care whose.
 const API_KEY: &str = "123e4567-e89b-12d3-a456-426655440000";
@@ -126,7 +128,9 @@ async fn deliver(
         return invalid("The volume must be 0 to 100.");
     }
 
-    let _turn = TURN.lock().await;
+    // One at a time: a second announcement would remember the first as what to go back to.
+    let turn = super::turn(c, "announcements", super::limit(LONGEST_WAIT)).await;
+    let _turn = turn.map_err(|_| Error::Announcing)?;
     let topology = c.household.refresh().await?;
     let addressed = speakers(&topology, &rooms)?;
     // The clip service does not go through `call`, so the cap is applied here.
@@ -243,7 +247,15 @@ async fn play_and_restore(
     // Leaders first, so that those who rejoin find them as they were.
     snapshots.sort_by_key(|s| s.coordinator != s.room);
     for snapshot in snapshots {
-        outcome = outcome.and(snapshot::restore_playback(c, snapshot).await);
+        let lead = format!("x-rincon:{}", snapshot.coordinator);
+        let left = if cast.sources.contains(&snapshot.room) {
+            Left::With(url)
+        } else if cast.bystanders.contains(&snapshot.room) {
+            Left::Silent
+        } else {
+            Left::With(&lead)
+        };
+        outcome = outcome.and(snapshot::restore(c, &snapshot, left).await);
     }
     outcome
 }

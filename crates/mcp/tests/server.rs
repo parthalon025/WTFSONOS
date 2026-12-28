@@ -22,7 +22,7 @@ use wtfsonos_core::{
     store::{Presets, Store},
     types::{PlayMode, Preset, PresetContents, PresetRoom, RoomId, Settings},
 };
-use wtfsonos_fake::{FakeHousehold, rooms::*};
+use wtfsonos_fake::{Event, FakeHousehold, rooms::*};
 
 /// The server process of `examples/fake_household_server.rs`, which `cargo test` builds.
 fn server(fake: &FakeHousehold, store: &Store) -> Command {
@@ -554,6 +554,45 @@ async fn the_window_and_an_assistant_add_a_favorite_once() {
         let added = state.entries.iter().filter(|e| e.parent == "FV:2" && e.title == "Morning");
         assert_eq!(added.count(), 1);
     }
+}
+
+/// The second announcement would otherwise remember the first as what to go back to.
+#[tokio::test]
+async fn announcements_of_two_assistants_leave_the_room_as_it_was() {
+    let s = setup().await;
+    let mut child = server(&s.fake, &s.store).spawn().unwrap();
+    let pipes = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
+    let other = ().serve(pipes).await.unwrap();
+    let before = s.fake.state().primary(WORKSHOP).transport.uri.clone();
+    let dinner = json!({"rooms": [WORKSHOP], "text": "Dinner"});
+    let Value::Object(arguments) = dinner.clone() else { panic!("arguments are an object") };
+    let (_, second) = tokio::join!(s.ok("announce", dinner), async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let request = CallToolRequestParams::new("announce").with_arguments(arguments);
+        other.call_tool(request).await.unwrap()
+    });
+    assert_ne!(second.is_error, Some(true), "{second:?}");
+    assert_eq!(s.fake.state().primary(WORKSHOP).transport.uri, before);
+}
+
+#[tokio::test]
+async fn a_removal_tried_again_after_a_lost_answer_leaves_the_other_copy() {
+    let s = setup().await;
+    {
+        let mut state = s.fake.state();
+        let queue = &mut state.primary_mut(WORKSHOP).queue;
+        let copy = queue[1].clone();
+        queue.insert(2, copy);
+    }
+    let queue = s.ok("get_queue", json!({"target": WORKSHOP})).await;
+    let second = [&queue["tracks"][1]["id"]];
+    let remove = json!({"target": WORKSHOP, "action": "remove", "item_ids": second});
+    s.fake.at("RemoveTrackRangeFromQueue", 0, Event::LosesAnswer);
+    // It is done, so there is nothing to try again.
+    s.ok("edit_queue", remove).await;
+    let state = s.fake.state();
+    let titles: Vec<_> = state.primary(WORKSHOP).queue.iter().map(|e| e.title.as_str()).collect();
+    assert_eq!(titles, ["Track 1", "Track 2", "Track 3", "Track 4"]);
 }
 
 #[tokio::test]
